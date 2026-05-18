@@ -1,0 +1,15 @@
+# Render.com — https://render.com/docs/deploy-nextjs-app
+# Dashboard: New → Blueprint → connect repo, or use this file.
+services:
+  - type: web
+    name: bhagwankrupa-dairy
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run next:build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Optional: copy BLOB_READ_WRITE_TOKEN from Vercel Blob store for persistent DB sync
+      # - key: BLOB_READ_WRITE_TOKEN
+      #   sync: false

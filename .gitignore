@@ -1,0 +1,8 @@
+node_modules
+.next
+dist
+out
+*.log
+.vercel
+data/*.db
+data/backups/
