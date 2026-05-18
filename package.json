@@ -2,6 +2,9 @@
   "name": "dairy-app",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "20.x"
+  },
   "main": "electron/main.js",
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
