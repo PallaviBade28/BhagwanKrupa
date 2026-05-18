@@ -537,7 +537,7 @@ export default function OwnerPage() {
 
           <button onClick={async () => {
             const stored = await api.call("settings:getPassword");
-            const correct = stored?.value || "0000";
+            const correct = stored?.value || "2805";
             if (currentPwd !== correct) {
               setPwdMsg({ type: "error", text: "सध्याचा पासवर्ड चुकीचा आहे" });
               return;

@@ -147,7 +147,7 @@ function registerIpc() {
   ipcMain.handle("settings:get", (_, key) => dbApi.getSetting(key));
   ipcMain.handle("settings:set", (_, p) => dbApi.setSetting(p.key, p.value));
   ipcMain.handle("settings:getPassword", () => {
-    return dbApi.getOwnerSetting("page_password") || { value: "0000" };
+    return dbApi.getOwnerSetting("page_password") || { value: "2805" };
   });
   ipcMain.handle("settings:setPassword", (_, newPin) => {
     dbApi.setOwnerSetting("page_password", newPin);

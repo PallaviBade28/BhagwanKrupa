@@ -149,7 +149,11 @@ function initSchema() {
   const ins = db.prepare("INSERT OR IGNORE INTO owner_settings(key, value) VALUES (?, ?)");
   defaults.forEach((d) => ins.run(...d));
 
-  db.prepare("INSERT OR IGNORE INTO owner_settings(key, value) VALUES ('page_password', '0000')").run();
+  db.prepare("INSERT OR IGNORE INTO owner_settings(key, value) VALUES ('page_password', '2805')").run();
+  db.prepare(
+    `UPDATE owner_settings SET value = '2805'
+     WHERE key = 'page_password' AND (value IS NULL OR value = '' OR value = '0000')`
+  ).run();
   db.prepare(
     "INSERT OR IGNORE INTO owner_settings(key, value) VALUES ('owner_panel_password', '@Pallavi2805')"
   ).run();

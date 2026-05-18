@@ -85,7 +85,7 @@ async function handleIpc(channel, args = []) {
         return dbApi.setSetting(p.key, p.value);
       }
       case "settings:getPassword":
-        return dbApi.getOwnerSetting("page_password") || { value: "0000" };
+        return dbApi.getOwnerSetting("page_password") || { value: "2805" };
       case "settings:setPassword":
         dbApi.setOwnerSetting("page_password", args[0]);
         return { success: true };

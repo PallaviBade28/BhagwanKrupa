@@ -29,7 +29,7 @@ function PasswordGate({ children }) {
       return;
     }
     const result = await api.call("settings:getPassword");
-    const correct = result?.value || "0000";
+    const correct = result?.value || "2805";
     if (enteredPin === correct) {
       setEntered(true);
       setError("");
