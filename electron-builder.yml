@@ -1,14 +1,36 @@
 appId: com.bhagwankrupa.dairy
-productName: "भगवानकृपा - दूध व पशुखाद्य व्यवस्थापन"
-files:
-  - electron/**/*
-  - .next/**/*
-  - public/**/*
-  - src/**/*
-  - package.json
+productName: "भगवानकृपा डेअरी"
+copyright: "भगवानकृपा दूध संकलन व पशुखाद्य केंद्र"
+
 win:
-  target: nsis
+  target:
+    - target: nsis
+      arch:
+        - x64
   icon: public/icon.ico
+  signAndEditExecutable: false
+
 nsis:
-  oneClick: false
-  allowToChangeInstallationDirectory: true
+  oneClick: true
+  perMachine: false
+  allowElevation: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: "भगवानकृपा डेअरी"
+  uninstallDisplayName: "भगवानकृपा डेअरी"
+
+files:
+  - "electron/**/*"
+  - "src/**/*"
+  - ".next/**/*"
+  - "public/**/*"
+  - "package.json"
+  - "next.config.mjs"
+  - "node_modules/**/*"
+
+asarUnpack:
+  - "node_modules/better-sqlite3/**/*"
+
+directories:
+  output: release
+  buildResources: public

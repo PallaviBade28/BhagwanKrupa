@@ -1,718 +1,745 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { fmtMoney } from "@/lib/format";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fmtDate, fmtMoney } from "@/lib/format";
 import api from "@/lib/api";
 
-const rowStyle = (type) => {
-  if (type === "milk") return { background: "#E8F5E9" };
-  if (type === "khad") return { background: "#FFEBEE" };
-  if (type === "udhaar") return { background: "#FFEBEE" };
-  if (type === "hamali") return { background: "#FFF3E0" };
-  return {};
-};
-
-function fillScaleIntensity(intensity, colorScale) {
-  const t = Math.max(0, Math.min(1, intensity));
-  if (colorScale === "green") {
-    if (t < 0.25) return "#1B5E20";
-    if (t < 0.5) return "#2E7D32";
-    if (t < 0.75) return "#43A047";
-    return "#66BB6A";
-  }
-  if (colorScale === "blue") {
-    if (t < 0.25) return "#0D47A1";
-    if (t < 0.5) return "#1565C0";
-    if (t < 0.75) return "#1976D2";
-    return "#42A5F5";
-  }
-  if (t < 0.25) return "#BF360C";
-  if (t < 0.5) return "#D84315";
-  if (t < 0.75) return "#E64A19";
-  return "#FF7043";
-}
-
-const HeatmapChart = ({ data, title, colorScale }) => {
-  const months = [
-    "जाने", "फेब्रु", "मार्च", "एप्रिल", "मे", "जून",
-    "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"
-  ];
-  const weekdays = ["रवि", "", "मंगळ", "", "गुरु", "", "शनि"];
-
-  const today = new Date();
-  const oneYearAgo = new Date(today);
-  oneYearAgo.setFullYear(today.getFullYear() - 1);
-
-  const valueMap = {};
-  (data || []).forEach((d) => {
-    valueMap[d.date] = d.value;
-  });
-
-  const weeks = [];
-  let current = new Date(oneYearAgo);
-  current.setDate(current.getDate() - current.getDay());
-
-  while (current <= today) {
-    const week = [];
-    for (let d = 0; d < 7; d += 1) {
-      const dateStr = current.toISOString().split("T")[0];
-      const value = valueMap[dateStr] || 0;
-      week.push({
-        date: dateStr,
-        value,
-        day: current.getDay(),
-        month: current.getMonth(),
-        dayOfMonth: current.getDate(),
-        isFuture: current > today,
-        isInRange: current >= oneYearAgo
-      });
-      current.setDate(current.getDate() + 1);
-    }
-    weeks.push(week);
-  }
-
-  const maxVal = Math.max(...(data || []).map((x) => x.value), 1);
-  const getColor = (value, isFuture, isInRange) => {
-    if (isFuture || !isInRange) return "#1a1a2e";
-    if (value === 0) return "#1e3a2f";
-    const intensity = value / maxVal;
-    return fillScaleIntensity(intensity, colorScale);
-  };
-
-  const monthLabels = [];
-  weeks.forEach((week, wIdx) => {
-    const firstDay = week.find((d) => d.dayOfMonth <= 7 && d.isInRange && !d.isFuture);
-    if (firstDay) {
-      const existing = monthLabels.find((m) => m.month === firstDay.month);
-      if (!existing) {
-        monthLabels.push({
-          month: firstDay.month,
-          weekIdx: wIdx
-        });
-      }
-    }
-  });
-
-  const [tooltip, setTooltip] = useState(null);
-  const cellSize = 13;
-  const gap = 2;
-  const step = cellSize + gap;
-
-  return (
-    <div style={{
-      background: "#111827",
-      borderRadius: 12,
-      padding: "16px 20px",
-      marginBottom: 16
-    }}
-    >
-      <div style={{
-        color: "#e5e7eb",
-        fontSize: 14,
-        fontWeight: 600,
-        marginBottom: 12
-      }}
-      >
-        {title}
-      </div>
-
-      <div style={{ overflowX: "auto", paddingBottom: 8 }}>
-        <div style={{ position: "relative", display: "inline-block" }}>
-
-          <div style={{
-            display: "flex",
-            marginBottom: 4,
-            paddingLeft: 28
-          }}
-          >
-            {weeks.map((week, wIdx) => {
-              const label = monthLabels.find((m) => m.weekIdx === wIdx);
-              return (
-                <div key={wIdx} style={{
-                  width: step,
-                  fontSize: 10,
-                  color: "#9ca3af",
-                  flexShrink: 0
-                }}
-                >
-                  {label ? months[label.month] : ""}
-                </div>
-              );
-            })}
-          </div>
-
-          <div style={{ display: "flex", gap }}>
-            <div style={{
-              display: "flex",
-              flexDirection: "column",
-              gap,
-              marginRight: 2
-            }}
-            >
-              {weekdays.map((wd, i) => (
-                <div key={i} style={{
-                  height: cellSize,
-                  width: 24,
-                  fontSize: 9,
-                  color: "#6b7280",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  paddingRight: 4
-                }}
-                >
-                  {wd}
-                </div>
-              ))}
-            </div>
-
-            {weeks.map((week, wIdx) => (
-              <div key={wIdx} style={{
-                display: "flex",
-                flexDirection: "column",
-                gap
-              }}
-              >
-                {week.map((cell, dIdx) => (
-                  <div
-                    key={dIdx}
-                    role="presentation"
-                    onMouseEnter={(e) => {
-                      if (!cell.isInRange || cell.isFuture) return;
-                      setTooltip({
-                        date: cell.date,
-                        value: cell.value,
-                        x: e.clientX,
-                        y: e.clientY
-                      });
-                    }}
-                    onMouseLeave={() => setTooltip(null)}
-                    style={{
-                      width: cellSize,
-                      height: cellSize,
-                      borderRadius: 3,
-                      background: getColor(
-                        cell.value,
-                        cell.isFuture,
-                        cell.isInRange
-                      ),
-                      cursor: cell.isInRange && !cell.isFuture
-                        ? "pointer"
-                        : "default",
-                      transition: "transform 0.1s",
-                      border: "1px solid rgba(255,255,255,0.05)"
-                    }}
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
-
-          <div style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 4,
-            marginTop: 8,
-            justifyContent: "flex-end"
-          }}
-          >
-            <span style={{ fontSize: 10, color: "#6b7280" }}>
-              कमी
-            </span>
-            {[0, 0.25, 0.5, 0.75, 1].map((v, i) => (
-              <div key={i} style={{
-                width: cellSize,
-                height: cellSize,
-                borderRadius: 3,
-                background: v === 0 ? "#1e3a2f" : fillScaleIntensity(v, colorScale)
-              }}
-              />
-            ))}
-            <span style={{ fontSize: 10, color: "#6b7280" }}>
-              जास्त
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {tooltip && (
-        <div style={{
-          position: "fixed",
-          left: tooltip.x + 12,
-          top: tooltip.y - 40,
-          background: "#1f2937",
-          color: "#f9fafb",
-          padding: "6px 10px",
-          borderRadius: 6,
-          fontSize: 12,
-          pointerEvents: "none",
-          zIndex: 9999,
-          border: "1px solid #374151",
-          whiteSpace: "nowrap"
-        }}
-        >
-          <strong>{tooltip.date}</strong>
-          <br />
-          {tooltip.value > 0
-            ? `मूल्य: ${tooltip.value.toLocaleString("en-IN")}`
-            : "नोंद नाही"}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const BarSummaryChart = ({ milkData, khadData, moneyData }) => {
-  const maxMilk = Math.max(...(milkData || []).map((d) => d.value), 1);
-  const maxKhad = Math.max(...(khadData || []).map((d) => d.value), 1);
-  const maxMoney = Math.max(...(moneyData || []).map((d) => d.value), 1);
-
-  const BarGroup = ({ data, max, color, label, unit }) => (
-    <div>
-      <div style={{
-        fontSize: 12,
-        fontWeight: 600,
-        color: "#374151",
-        marginBottom: 8
-      }}
-      >
-        {label}
-      </div>
-      <div style={{
-        display: "flex",
-        alignItems: "flex-end",
-        gap: 4,
-        height: 120,
-        borderBottom: "1px solid #e5e7eb",
-        paddingBottom: 4
-      }}
-      >
-        {(data || []).map((d, i) => {
-          const heightPct = max > 0
-            ? (d.value / max) * 100
-            : 0;
-          return (
-            <div key={i} style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              flex: 1,
-              height: "100%",
-              justifyContent: "flex-end"
-            }}
-            >
-              <div style={{
-                fontSize: 9,
-                color: "#6b7280",
-                marginBottom: 2,
-                textAlign: "center"
-              }}
-              >
-                {d.value > 0
-                  ? d.value >= 1000
-                    ? `${(d.value / 1000).toFixed(1)}k`
-                    : d.value
-                  : ""}
-              </div>
-              <div
-                title={`${d.label}: ${d.value} ${unit}`}
-                style={{
-                  width: "80%",
-                  height: `${heightPct}%`,
-                  minHeight: d.value > 0 ? 4 : 0,
-                  background: color,
-                  borderRadius: "3px 3px 0 0",
-                  transition: "height 0.3s ease",
-                  cursor: "pointer"
-                }}
-              />
-            </div>
-          );
-        })}
-      </div>
-      <div style={{
-        display: "flex",
-        gap: 4,
-        marginTop: 4
-      }}
-      >
-        {(data || []).map((d, i) => (
-          <div key={i} style={{
-            flex: 1,
-            textAlign: "center",
-            fontSize: 9,
-            color: "#9ca3af",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap"
-          }}
-          >
-            {d.label}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-
-  return (
-    <div style={{
-      background: "white",
-      borderRadius: 12,
-      padding: 16,
-      border: "1px solid #e5e7eb",
-      marginBottom: 16
-    }}
-    >
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: "1fr 1fr 1fr",
-        gap: 16
-      }}
-      >
-        <BarGroup
-          data={milkData}
-          max={maxMilk}
-          color="#2E7D32"
-          label="🥛 दूध (लिटर)"
-          unit="लिटर"
-        />
-        <BarGroup
-          data={khadData}
-          max={maxKhad}
-          color="#E65100"
-          label="🌾 खाद्य विक्री (बोऱ्या)"
-          unit="बोऱ्या"
-        />
-        <BarGroup
-          data={moneyData}
-          max={maxMoney}
-          color="#1565C0"
-          label="💰 एकूण पैसे (₹)"
-          unit="₹"
-        />
-      </div>
-    </div>
-  );
-};
-
-function normalizeDateKey(d) {
-  if (!d || typeof d !== "string") return "";
-  return d.length >= 10 ? d.slice(0, 10) : d;
-}
-
-function milkSeriesToHeatmap(series) {
-  const map = {};
-  (series || []).forEach((row) => {
-    const key = normalizeDateKey(row.date);
-    if (!key) return;
-    const liters = Number(row.liters || 0);
-    map[key] = (map[key] || 0) + liters;
-  });
-  return Object.entries(map).map(([date, value]) => ({ date, value }));
-}
-
-function buildBarData(period, milk, khad, money, setMilkBars, setKhadBars, setMoneyBars) {
-  const months = [
-    "जाने", "फेब्रु", "मार्च", "एप्रिल", "मे", "जून",
-    "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"
-  ];
-
-  if (period === "year") {
-    const milkByMonth = Array(12).fill(0);
-    const khadByMonth = Array(12).fill(0);
-    const moneyByMonth = Array(12).fill(0);
-
-    (milk || []).forEach((d) => {
-      const m = new Date(d.date).getMonth();
-      milkByMonth[m] += d.value;
-    });
-    (khad || []).forEach((d) => {
-      const m = new Date(d.date).getMonth();
-      khadByMonth[m] += d.value;
-    });
-    (money || []).forEach((d) => {
-      const m = new Date(d.date).getMonth();
-      moneyByMonth[m] += d.value;
-    });
-
-    setMilkBars(milkByMonth.map((v, i) => ({
-      label: months[i],
-      value: Math.round(v)
-    })));
-    setKhadBars(khadByMonth.map((v, i) => ({
-      label: months[i],
-      value: Math.round(v)
-    })));
-    setMoneyBars(moneyByMonth.map((v, i) => ({
-      label: months[i],
-      value: Math.round(v)
-    })));
-  } else if (period === "month") {
-    const weeks = ["आठवडा 1", "आठवडा 2", "आठवडा 3", "आठवडा 4"];
-    const milkW = [0, 0, 0, 0];
-    const khadW = [0, 0, 0, 0];
-    const moneyW = [0, 0, 0, 0];
-
-    const now = new Date();
-    const getWeekIdx = (dateStr) => {
-      const d = new Date(dateStr);
-      const diffDays = Math.floor(
-        (now - d) / (1000 * 60 * 60 * 24)
-      );
-      if (diffDays > 30) return -1;
-      return Math.min(3, Math.floor((30 - diffDays) / 7));
-    };
-
-    (milk || []).forEach((d) => {
-      const w = getWeekIdx(d.date);
-      if (w >= 0) milkW[w] += d.value;
-    });
-    (khad || []).forEach((d) => {
-      const w = getWeekIdx(d.date);
-      if (w >= 0) khadW[w] += d.value;
-    });
-    (money || []).forEach((d) => {
-      const w = getWeekIdx(d.date);
-      if (w >= 0) moneyW[w] += d.value;
-    });
-
-    setMilkBars(weeks.map((l, i) => ({
-      label: l,
-      value: Math.round(milkW[i])
-    })));
-    setKhadBars(weeks.map((l, i) => ({
-      label: l,
-      value: Math.round(khadW[i])
-    })));
-    setMoneyBars(weeks.map((l, i) => ({
-      label: l,
-      value: Math.round(moneyW[i])
-    })));
-  } else if (period === "week") {
-    const days = ["रवि", "सोम", "मंगळ", "बुध", "गुरु", "शुक्र", "शनि"];
-    const now = new Date();
-    const last7 = [];
-    for (let i = 6; i >= 0; i -= 1) {
-      const d = new Date(now);
-      d.setDate(now.getDate() - i);
-      last7.push({
-        dateStr: d.toISOString().split("T")[0],
-        label: days[d.getDay()]
-      });
-    }
-
-    setMilkBars(last7.map((d) => ({
-      label: d.label,
-      value: Math.round(
-        (milk || []).find((m) => m.date === d.dateStr)?.value || 0
-      )
-    })));
-    setKhadBars(last7.map((d) => ({
-      label: d.label,
-      value: Math.round(
-        (khad || []).find((k) => k.date === d.dateStr)?.value || 0
-      )
-    })));
-    setMoneyBars(last7.map((d) => ({
-      label: d.label,
-      value: Math.round(
-        (money || []).find((m) => m.date === d.dateStr)?.value || 0
-      )
-    })));
-  }
-}
-
 export default function DashboardPage() {
-  const [data, setData] = useState({ cards: {}, recent: [], milkSeries: [], prediction: { predicted: [], stats: {} }, lowStock: [] });
+  const [todayLiters, setTodayLiters] = useState(0);
+  const [todayFarmers, setTodayFarmers] = useState(0);
+  const [todayKhadSale, setTodayKhadSale] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [recentTx, setRecentTx] = useState([]);
+  const [personBalances, setPersonBalances] = useState([]);
+  const [lowStock, setLowStock] = useState([]);
+  const [dashTab, setDashTab] = useState("balances");
+  const [deleteModal, setDeleteModal] = useState(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [pinLoading, setPinLoading] = useState(false);
+  const [deleteSuccess, setDeleteSuccess] = useState("");
+  const pinRefs = [useRef(null), useRef(null), useRef(null), useRef(null)];
 
-  const [milkHeatmap, setMilkHeatmap] = useState([]);
-  const [khadHeatmap, setKhadHeatmap] = useState([]);
-  const [moneyHeatmap, setMoneyHeatmap] = useState([]);
-
-  const [barPeriod, setBarPeriod] = useState("month");
-  const [milkBars, setMilkBars] = useState([]);
-  const [khadBars, setKhadBars] = useState([]);
-  const [moneyBars, setMoneyBars] = useState([]);
-
-  const loadChartData = useCallback(async (period, milkSeriesFallback) => {
-    let milkTrend = [];
-    let khadTrend = [];
-    let moneyTrend = [];
-    try {
-      const [m, k, mo] = await Promise.all([
-        api.call("chart:milkHeatmap"),
-        api.call("chart:khadHeatmap"),
-        api.call("chart:moneyHeatmap")
-      ]);
-      if (Array.isArray(m) && m.length) milkTrend = m;
-      if (Array.isArray(k) && k.length) khadTrend = k;
-      if (Array.isArray(mo) && mo.length) moneyTrend = mo;
-    } catch {
-      /* IPC optional */
-    }
-
-    if (!milkTrend.length && milkSeriesFallback?.length) {
-      milkTrend = milkSeriesToHeatmap(milkSeriesFallback);
-    }
-
-    setMilkHeatmap(milkTrend);
-    setKhadHeatmap(khadTrend);
-    setMoneyHeatmap(moneyTrend);
-
-    buildBarData(
-      period,
-      milkTrend,
-      khadTrend,
-      moneyTrend,
-      setMilkBars,
-      setKhadBars,
-      setMoneyBars
-    );
-  }, []);
-
-  useEffect(() => {
-    api.call("dashboard:get").then((res) => setData(res || { cards: {}, recent: [], milkSeries: [], prediction: { predicted: [], stats: {} }, lowStock: [] }));
-  }, []);
-
-  useEffect(() => {
-    loadChartData(barPeriod, data.milkSeries);
-  }, [barPeriod, data.milkSeries, loadChartData]);
-
-  const fmtBalanceLabel = (v) => {
-    const n = Number(v || 0);
-    if (n > 0) return { text: `₹${Math.abs(n).toLocaleString("en-IN")} मिळणारे`, color: "#1B5E20" };
-    if (n < 0) return { text: `₹${Math.abs(n).toLocaleString("en-IN")} द्यायचे`, color: "#B71C1C" };
-    return { text: "क्लिअर ✓", color: "#555" };
+  const thStyle = {
+    padding: "10px 12px",
+    textAlign: "left",
+    fontWeight: 500,
+    color: "#6b7280",
+    fontSize: 12,
+    borderBottom: "1px solid #e5e7eb",
+    whiteSpace: "nowrap"
+  };
+  const tdStyle = {
+    padding: "10px 12px",
+    borderBottom: "1px solid #f3f4f6",
+    verticalAlign: "middle"
   };
 
-  const txType = (r) => {
-    if (Number(r.milk_amount || 0) > 0) return "milk";
-    if (Number(r.khad_amount || 0) > 0) return "khad";
-    if (Number(r.udhaar || 0) > 0) return "udhaar";
-    return "";
+  const loadDashboard = useCallback(async () => {
+    const data = await api.call("dashboard:get");
+    if (data) {
+      setTodayLiters(data.todayLiters || 0);
+      setTodayFarmers(data.todayFarmers || 0);
+      setTodayKhadSale(data.todayKhadSale || 0);
+      setPendingCount(data.pendingCount || 0);
+      setRecentTx(data.recentTransactions || []);
+      setPersonBalances(data.personBalances || []);
+      setLowStock(data.lowStock || []);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboard();
+    const interval = setInterval(loadDashboard, 30000);
+    return () => clearInterval(interval);
+  }, [loadDashboard]);
+
+  const handleDeleteWithPinDirect = async (pin) => {
+    if (!pin || pin.length < 4) return;
+    if (!deleteModal) return;
+
+    setPinLoading(true);
+    setPinError("");
+
+    try {
+      const stored = await api.call("settings:getDeletionPin");
+      const correctPin = String(stored?.value ?? stored ?? "2805").trim();
+      const enteredPin = String(pin).trim();
+
+      if (enteredPin !== correctPin) {
+        setPinError("चुकीचा PIN — पुन्हा प्रयत्न करा");
+        setPinInput("");
+        pinRefs[0].current?.focus();
+        setPinLoading(false);
+        return;
+      }
+
+      const deleteResult = await api.call(
+        "ledger:deleteEntry",
+        deleteModal.txId
+      );
+
+      if (deleteResult?.ok) {
+        const desc = deleteModal.txDesc || "व्यवहार";
+        setDeleteModal(null);
+        setPinInput("");
+        setPinError("");
+        setDeleteSuccess(`✓ "${desc}" हटवला`);
+        setTimeout(() => setDeleteSuccess(""), 3000);
+        await loadDashboard();
+      } else {
+        setPinError(deleteResult?.error || "हटवता आले नाही — पुन्हा प्रयत्न करा");
+        console.error("[DELETE] Failed:", deleteResult);
+      }
+    } catch (e) {
+      setPinError("Error: " + e.message);
+    } finally {
+      setPinLoading(false);
+    }
+  };
+
+  const handleDeleteWithPin = async () => {
+    const enteredPin = String(pinInput || "").trim();
+
+    console.log("[DELETE] PIN entered:", enteredPin);
+    console.log("[DELETE] Modal data:", deleteModal);
+
+    if (enteredPin.length < 4) {
+      setPinError("4 अंकी PIN टाका");
+      return;
+    }
+
+    setPinLoading(true);
+    setPinError("");
+
+    try {
+      const stored = await api.call("settings:getDeletionPin");
+      console.log("[DELETE] Stored PIN response:", stored);
+
+      const correctPin = String(stored?.value ?? "2805").trim();
+
+      console.log("[DELETE] Comparing:", `"${enteredPin}" === "${correctPin}"`);
+
+      if (enteredPin !== correctPin) {
+        setPinError("चुकीचा PIN — पुन्हा प्रयत्न करा");
+        setPinInput("");
+        setTimeout(() => pinRefs[0].current?.focus(), 50);
+        setPinLoading(false);
+        return;
+      }
+
+      console.log("[DELETE] PIN correct! Deleting:", deleteModal.txId);
+
+      const result = await api.call("ledger:deleteEntry", deleteModal.txId);
+      console.log("[DELETE] Delete result:", result);
+
+      if (result?.ok) {
+        const desc = deleteModal.txDesc || "व्यवहार";
+        setDeleteModal(null);
+        setPinInput("");
+        setPinError("");
+        setDeleteSuccess(`✓ "${desc}" हटवला`);
+        setTimeout(() => setDeleteSuccess(""), 3000);
+        await loadDashboard();
+      } else {
+        setPinError(result?.error || "हटवता आले नाही — पुन्हा प्रयत्न करा");
+        console.error("[DELETE] Failed:", result);
+      }
+    } catch (e) {
+      console.error("[DELETE] Exception:", e);
+      setPinError("Error: " + e.message);
+    } finally {
+      setPinLoading(false);
+    }
+  };
+
+  const handlePinDigit = (index, value) => {
+    if (!/^\d?$/.test(value)) return;
+
+    const currentPin = (pinInput || "").padEnd(4, " ").split("");
+    currentPin[index] = value;
+    const newPin = currentPin.join("").trimEnd();
+    setPinInput(newPin);
+
+    if (value && index < 3) {
+      setTimeout(() => pinRefs[index + 1].current?.focus(), 10);
+    }
+
+    if (value && index === 3) {
+      setTimeout(() => {
+        const fullPin = currentPin.join("").trimEnd();
+        if (fullPin.length === 4) {
+          handleDeleteWithPinDirect(fullPin);
+        }
+      }, 100);
+    }
   };
 
   return (
     <div className="space-y-4">
       <h2 className="text-2xl font-semibold">डॅशबोर्ड</h2>
       <div className="grid grid-cols-4 gap-4">
-        <Card title="आजचे एकूण दूध" value={`${Number(data.cards.todayMilkLiters || 0).toFixed(2)} लिटर`} />
-        <Card title="आजचे शेतकरी" value={data.cards.todayFarmers || 0} />
-        <Card title="खाद्य विक्री आज" value={fmtMoney(data.cards.todayKhad)} />
-        <Card title="बाकी असलेले" value={data.cards.pendingCount || 0} />
+        <Card
+          title="आजचे एकूण दूध पगार"
+          value={fmtMoney(todayLiters)}
+        />
+        <Card title="आजचे शेतकरी" value={todayFarmers} />
+        <Card title="खाद्य विक्री आज" value={fmtMoney(todayKhadSale)} />
+        <Card title="बाकी असलेले" value={pendingCount} />
       </div>
 
-      <div style={{ marginTop: 20 }}>
-        <div style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12
-        }}
-        >
-          <h3 style={{
-            fontSize: 15,
-            fontWeight: 600,
-            color: "#111827"
-          }}
-          >
-            📅 वार्षिक क्रियाकलाप
-          </h3>
-        </div>
-
-        <HeatmapChart
-          data={milkHeatmap}
-          title="🥛 दूध नोंद — गेल्या वर्षाची activity"
-          colorScale="green"
-        />
-        <HeatmapChart
-          data={khadHeatmap}
-          title="🌾 खाद्य विक्री — गेल्या वर्षाची activity"
-          colorScale="orange"
-        />
-        <HeatmapChart
-          data={moneyHeatmap}
-          title="💰 पैशांची नोंद — गेल्या वर्षाची activity"
-          colorScale="blue"
-        />
-      </div>
-
-      <div style={{ marginTop: 20 }}>
-        <div style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12
-        }}
-        >
-          <h3 style={{
-            fontSize: 15,
-            fontWeight: 600,
-            color: "#111827"
-          }}
-          >
-            📊 तुलनात्मक आकडेवारी
-          </h3>
-          <div style={{ display: "flex", gap: 6 }}>
-            {[
-              { key: "week", label: "7 दिवस" },
-              { key: "month", label: "महिना" },
-              { key: "year", label: "वर्ष" }
-            ].map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => setBarPeriod(p.key)}
-                style={{
-                  padding: "6px 14px",
-                  borderRadius: 20,
-                  border: "none",
-                  cursor: "pointer",
-                  fontSize: 12,
-                  fontWeight: barPeriod === p.key ? 600 : 400,
-                  background: barPeriod === p.key
-                    ? "#1B5E20"
-                    : "#f3f4f6",
-                  color: barPeriod === p.key ? "white" : "#6b7280"
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <BarSummaryChart
-          milkData={milkBars}
-          khadData={khadBars}
-          moneyData={moneyBars}
-        />
-      </div>
-
-      <div className="card">
-        <h3 className="font-semibold mb-3">अलीकडील व्यवहार</h3>
-        <table className="w-full text-sm">
-          <thead><tr className="text-left"><th>क्र.</th><th>नाव</th><th>दूध (₹)</th><th>खाद्य (₹)</th><th>उधार</th><th>शिल्लक</th><th>स्थिती</th></tr></thead>
-          <tbody>
-            {(data.recent || []).map((r, i) => (
-              <tr key={i} style={{ ...rowStyle(txType(r)), borderLeft: txType(r) === "milk" ? "4px solid #4CAF50" : "4px solid #F44336" }}>
-                <td>{r.custom_id}</td><td>{r.name}</td><td className="text-farmGreen">{Number(r.milk_amount || 0).toFixed(2)}</td>
-                <td className="text-dueRed">{Number(r.khad_amount || 0).toFixed(2)}</td><td className="text-dueRed">{Number(r.udhaar || 0).toFixed(2)}</td>
-                {(() => {
-                  const approx = Number(r.milk_amount || 0) - Number(r.khad_amount || 0) - Number(r.udhaar || 0);
-                  const bal = fmtBalanceLabel(approx);
-                  return <td style={{ color: bal.color, fontWeight: 600 }}>{bal.text}</td>;
-                })()}
-                <td>{r.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!!data.lowStock?.length && (
+      {!!lowStock?.length && (
         <div className="card border-dueRed">
           <h3 className="font-semibold text-dueRed mb-2">कमी स्टॉक सूचना</h3>
-          {data.lowStock.map((s) => <div key={s.id}>{s.category_name} - {s.subcategory_name}: {s.remaining_bories} बोऱ्या</div>)}
+          {lowStock.map((s) => (
+            <div key={s.id}>
+              {s.category_name} - {s.subcategory_name}: {s.remaining_bories} बोऱ्या
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="card">
+        <div
+          style={{
+            display: "flex",
+            gap: 0,
+            borderBottom: "2px solid #e5e7eb",
+            marginBottom: 16
+          }}
+        >
+          {[
+            { key: "transactions", label: "📋 अलीकडील व्यवहार" },
+            { key: "balances", label: "⚖️ शिल्लक यादी" }
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setDashTab(tab.key)}
+              style={{
+                padding: "10px 20px",
+                border: "none",
+                background: "transparent",
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: dashTab === tab.key ? 600 : 400,
+                color: dashTab === tab.key ? "#1B5E20" : "#888",
+                borderBottom:
+                  dashTab === tab.key
+                    ? "2px solid #1B5E20"
+                    : "2px solid transparent",
+                marginBottom: -2
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {dashTab === "transactions" && (
+          <div style={{ overflowX: "auto" }}>
+            {recentTx.length === 0 ? (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: 40,
+                  color: "#aaa",
+                  fontSize: 14
+                }}
+              >
+                अजून कोणताही व्यवहार नाही
+              </div>
+            ) : (
+              <table
+                style={{
+                  width: "100%",
+                  borderCollapse: "collapse",
+                  fontSize: 13
+                }}
+              >
+                <thead>
+                  <tr style={{ background: "#f9fafb" }}>
+                    <th style={thStyle}>तारीख</th>
+                    <th style={thStyle}>व्यक्ती</th>
+                    <th style={thStyle}>प्रकार</th>
+                    <th style={thStyle}>तपशील</th>
+                    <th style={{ ...thStyle, textAlign: "right" }}>जमा (₹)</th>
+                    <th style={{ ...thStyle, textAlign: "right" }}>नावे (₹)</th>
+                    <th style={{ ...thStyle, textAlign: "right" }}>एकूण शिल्लक</th>
+                    <th style={{ ...thStyle, textAlign: "center" }}>कृती</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentTx.map((tx, i) => {
+                    const typeInfo = {
+                      milk_payment: {
+                        label: "🥛 दूध पगार",
+                        bg: "#E8F5E9",
+                        border: "#4CAF50"
+                      },
+                      khad_purchase: {
+                        label: "🌾 पशुखाद्य",
+                        bg: "#FFEBEE",
+                        border: "#F44336"
+                      },
+                      udhaar: {
+                        label: "💸 उधार",
+                        bg: "#FFEBEE",
+                        border: "#F44336"
+                      },
+                      settlement: {
+                        label: "✅ हिशोब",
+                        bg: "#E3F2FD",
+                        border: "#1976D2"
+                      }
+                    }[tx.entry_type] || {
+                      label: tx.entry_type,
+                      bg: "white",
+                      border: "#ddd"
+                    };
+
+                    const bal = tx.current_balance || 0;
+
+                    return (
+                      <tr
+                        key={tx.id || i}
+                        style={{
+                          background: typeInfo.bg,
+                          borderLeft: `3px solid ${typeInfo.border}`
+                        }}
+                      >
+                        <td style={tdStyle}>{fmtDate(tx.entry_date)}</td>
+                        <td style={tdStyle}>
+                          <span style={{ fontWeight: 500, color: "#1B5E20" }}>
+                            #{tx.person_custom_id}
+                          </span>{" "}
+                          {tx.person_name || "—"}
+                        </td>
+                        <td style={tdStyle}>
+                          <span style={{ fontWeight: 500, fontSize: 12 }}>
+                            {typeInfo.label}
+                          </span>
+                        </td>
+                        <td style={{ ...tdStyle, fontSize: 12, color: "#666" }}>
+                          {tx.description || "—"}
+                        </td>
+                        <td
+                          style={{
+                            ...tdStyle,
+                            textAlign: "right",
+                            color: tx.debit > 0 ? "#2E7D32" : "#bbb",
+                            fontWeight: tx.debit > 0 ? 600 : 400
+                          }}
+                        >
+                          {tx.debit > 0
+                            ? `₹${Number(tx.debit).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td
+                          style={{
+                            ...tdStyle,
+                            textAlign: "right",
+                            color: tx.credit > 0 ? "#C62828" : "#bbb",
+                            fontWeight: tx.credit > 0 ? 600 : 400
+                          }}
+                        >
+                          {tx.credit > 0
+                            ? `₹${Number(tx.credit).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td
+                          style={{
+                            ...tdStyle,
+                            textAlign: "right",
+                            fontWeight: 600,
+                            color: bal > 0 ? "#1B5E20" : bal < 0 ? "#B71C1C" : "#888"
+                          }}
+                        >
+                          {bal > 0
+                            ? `₹${Number(bal).toLocaleString("en-IN")} मिळणारे`
+                            : bal < 0
+                              ? `₹${Math.abs(bal).toLocaleString("en-IN")} द्यायचे`
+                              : "क्लिअर ✓"}
+                        </td>
+                        <td style={{ ...tdStyle, textAlign: "center" }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteModal({
+                                txId: tx.id,
+                                txDesc: tx.description || typeInfo.label,
+                                personName:
+                                  tx.person_name || `#${tx.person_custom_id}`
+                              });
+                              setPinInput("");
+                              setPinError("");
+                              setTimeout(() => pinRefs[0].current?.focus(), 100);
+                            }}
+                            title="हटवा"
+                            style={{
+                              padding: "4px 8px",
+                              background: "#FFEBEE",
+                              color: "#C62828",
+                              border: "1px solid #FFCDD2",
+                              borderRadius: 6,
+                              cursor: "pointer",
+                              fontSize: 12
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {dashTab === "balances" && (
+          <div style={{ overflowX: "auto" }}>
+            {personBalances.length === 0 ? (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: 40,
+                  color: "#aaa",
+                  fontSize: 14
+                }}
+              >
+                अजून कोणताही व्यवहार नाही
+              </div>
+            ) : (
+              <table
+                style={{
+                  width: "100%",
+                  borderCollapse: "collapse",
+                  fontSize: 13
+                }}
+              >
+                <thead>
+                  <tr style={{ background: "#f9fafb" }}>
+                    <th style={thStyle}>क्र.</th>
+                    <th style={thStyle}>नाव</th>
+                    <th style={{ ...thStyle, textAlign: "right", color: "#2E7D32" }}>
+                      🥛 दूध (₹)
+                    </th>
+                    <th style={{ ...thStyle, textAlign: "right", color: "#C62828" }}>
+                      🌾 खाद्य (₹)
+                    </th>
+                    <th style={{ ...thStyle, textAlign: "right", color: "#C62828" }}>
+                      💸 उधार (₹)
+                    </th>
+                    <th style={{ ...thStyle, textAlign: "right" }}>✅ हिशोब (₹)</th>
+                    <th style={{ ...thStyle, textAlign: "right", fontWeight: 600 }}>
+                      शिल्लक स्थिती
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {personBalances.map((p, i) => {
+                    const bal = p.balance || 0;
+                    const isPositive = bal > 0;
+                    const isZero = Math.abs(bal) < 0.01;
+
+                    return (
+                      <tr
+                        key={p.person_custom_id || i}
+                        style={{
+                          borderBottom: "1px solid #f0f0f0",
+                          background: isZero
+                            ? "white"
+                            : isPositive
+                              ? "#F1F8E9"
+                              : "#FFF8F8"
+                        }}
+                      >
+                        <td style={tdStyle}>
+                          <span style={{ fontWeight: 600, color: "#1B5E20" }}>
+                            #{p.person_custom_id}
+                          </span>
+                        </td>
+                        <td style={{ ...tdStyle, fontWeight: 500 }}>
+                          {p.person_name || "—"}
+                        </td>
+                        <td
+                          style={{
+                            ...tdStyle,
+                            textAlign: "right",
+                            color: "#2E7D32",
+                            fontWeight: 500
+                          }}
+                        >
+                          {p.milk_total > 0
+                            ? `₹${Number(p.milk_total).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td style={{ ...tdStyle, textAlign: "right", color: "#C62828" }}>
+                          {p.khad_total > 0
+                            ? `₹${Number(p.khad_total).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td style={{ ...tdStyle, textAlign: "right", color: "#C62828" }}>
+                          {p.udhaar_total > 0
+                            ? `₹${Number(p.udhaar_total).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td style={{ ...tdStyle, textAlign: "right", color: "#1976D2" }}>
+                          {p.settlement_total > 0
+                            ? `₹${Number(p.settlement_total).toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td style={{ ...tdStyle, textAlign: "right" }}>
+                          {isZero ? (
+                            <span
+                              style={{
+                                background: "#E8F5E9",
+                                color: "#2E7D32",
+                                padding: "3px 10px",
+                                borderRadius: 20,
+                                fontSize: 12,
+                                fontWeight: 600
+                              }}
+                            >
+                              ✓ क्लिअर
+                            </span>
+                          ) : isPositive ? (
+                            <span
+                              style={{
+                                background: "#E8F5E9",
+                                color: "#1B5E20",
+                                padding: "3px 10px",
+                                borderRadius: 20,
+                                fontSize: 12,
+                                fontWeight: 600
+                              }}
+                            >
+                              ₹{Number(bal).toLocaleString("en-IN")} मिळणारे
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                background: "#FFEBEE",
+                                color: "#B71C1C",
+                                padding: "3px 10px",
+                                borderRadius: 20,
+                                fontSize: 12,
+                                fontWeight: 600
+                              }}
+                            >
+                              ₹{Math.abs(bal).toLocaleString("en-IN")} बाकी
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </div>
+
+      {deleteSuccess && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: 24,
+            right: 24,
+            background: "#1B5E20",
+            color: "white",
+            padding: "12px 20px",
+            borderRadius: 10,
+            fontSize: 13,
+            fontWeight: 500,
+            zIndex: 9999,
+            boxShadow: "0 4px 16px rgba(0,0,0,0.2)"
+          }}
+        >
+          {deleteSuccess}
+        </div>
+      )}
+
+      {deleteModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.6)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2000
+          }}
+        >
+          <div
+            style={{
+              background: "white",
+              borderRadius: 16,
+              padding: 28,
+              maxWidth: 360,
+              width: "90%",
+              borderTop: "5px solid #C62828",
+              boxShadow: "0 8px 40px rgba(0,0,0,0.25)"
+            }}
+          >
+            <div style={{ textAlign: "center", marginBottom: 16 }}>
+              <div style={{ fontSize: 36 }}>🗑️</div>
+              <h3
+                style={{
+                  color: "#C62828",
+                  margin: "8px 0 4px",
+                  fontSize: 17
+                }}
+              >
+                व्यवहार हटवायचा?
+              </h3>
+              <p style={{ fontSize: 13, color: "#666", lineHeight: 1.5 }}>
+                <strong>{deleteModal.personName}</strong>
+                <br />
+                <span style={{ fontSize: 12, color: "#888" }}>
+                  {deleteModal.txDesc}
+                </span>
+              </p>
+            </div>
+
+            <div
+              style={{
+                background: "#FFF3E0",
+                borderRadius: 8,
+                padding: "8px 12px",
+                marginBottom: 16,
+                fontSize: 12,
+                color: "#E65100",
+                textAlign: "center"
+              }}
+            >
+              ⚠️ हटवलेला व्यवहार परत येणार नाही
+            </div>
+
+            <div
+              style={{
+                fontSize: 13,
+                color: "#555",
+                textAlign: "center",
+                marginBottom: 10
+              }}
+            >
+              हटवण्यासाठी PIN टाका
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                gap: 10,
+                justifyContent: "center",
+                marginBottom: 12
+              }}
+            >
+              {[0, 1, 2, 3].map((i) => (
+                <input
+                  key={i}
+                  ref={pinRefs[i]}
+                  type="password"
+                  maxLength={1}
+                  value={pinInput && pinInput[i] ? pinInput[i] : ""}
+                  onChange={(e) => handlePinDigit(i, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      handleDeleteWithPin();
+                    }
+                    if (e.key === "Backspace") {
+                      if (!pinInput?.[i] && i > 0) {
+                        pinRefs[i - 1].current?.focus();
+                      }
+                      const current = (pinInput || "").padEnd(4, " ").split("");
+                      current[i] = " ";
+                      setPinInput(current.join("").trimEnd());
+                    }
+                  }}
+                  style={{
+                    width: 52,
+                    height: 60,
+                    textAlign: "center",
+                    fontSize: 24,
+                    fontWeight: "bold",
+                    border: `2px solid ${pinError ? "#F44336" : "#FFCDD2"}`,
+                    borderRadius: 10,
+                    outline: "none",
+                    background: pinInput?.[i] ? "#FFF0F0" : "#FFF8F8",
+                    transition: "all 0.1s"
+                  }}
+                />
+              ))}
+            </div>
+
+            {pinError && (
+              <div
+                style={{
+                  color: "#C62828",
+                  fontSize: 12,
+                  textAlign: "center",
+                  marginBottom: 10,
+                  fontWeight: 500
+                }}
+              >
+                {pinError}
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+              <button
+                type="button"
+                onClick={() => handleDeleteWithPin()}
+                disabled={
+                  pinLoading ||
+                  !pinInput ||
+                  pinInput.replace(/\s/g, "").length < 4
+                }
+                style={{
+                  flex: 1,
+                  padding: "12px",
+                  background:
+                    !pinInput || pinInput.replace(/\s/g, "").length < 4
+                      ? "#ccc"
+                      : "#C62828",
+                  color: "white",
+                  border: "none",
+                  borderRadius: 10,
+                  cursor:
+                    !pinInput || pinInput.replace(/\s/g, "").length < 4
+                      ? "not-allowed"
+                      : "pointer",
+                  fontSize: 14,
+                  fontWeight: 600
+                }}
+              >
+                {pinLoading ? "⏳..." : "🗑️ हटवा"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteModal(null);
+                  setPinInput("");
+                  setPinError("");
+                }}
+                style={{
+                  flex: 1,
+                  padding: "12px",
+                  background: "#f5f5f5",
+                  border: "1px solid #ddd",
+                  borderRadius: 10,
+                  cursor: "pointer",
+                  fontSize: 14
+                }}
+              >
+                रद्द करा
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -720,5 +747,10 @@ export default function DashboardPage() {
 }
 
 function Card({ title, value }) {
-  return <div className="card"><p className="text-sm text-textSecondary">{title}</p><p className="text-2xl mt-1 font-semibold font-numbers">{value}</p></div>;
+  return (
+    <div className="card">
+      <p className="text-sm text-textSecondary">{title}</p>
+      <p className="text-2xl mt-1 font-semibold font-numbers">{value}</p>
+    </div>
+  );
 }

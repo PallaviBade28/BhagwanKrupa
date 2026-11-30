@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { fmtMoney, todayDate } from "@/lib/format";
+import { fmtDate, fmtMoney, todayDate } from "@/lib/format";
+import { DateInput } from "@/components/ui";
 import api from "@/lib/api";
 
 const rowStyle = (type) => {
@@ -40,6 +41,19 @@ export default function PersonProfilePage() {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [receiptHtml, setReceiptHtml] = useState("");
   const [showReceipt, setShowReceipt] = useState(false);
+  const [milkEntries, setMilkEntries] = useState([]);
+  const [personKayamBaki, setPersonKayamBaki] = useState(null);
+
+  const loadPersonMilk = async (personId) => {
+    try {
+      const data = await api.call("milk:byPerson", personId);
+      console.log("[Profile] milkEntries loaded:", data);
+      setMilkEntries(data || []);
+    } catch (e) {
+      console.error("[Profile] milkEntries error:", e);
+      setMilkEntries([]);
+    }
+  };
 
   const loadLedger = async (personId) => {
     setLedgerLoading(true);
@@ -70,7 +84,10 @@ export default function PersonProfilePage() {
     setPerson(p);
     const data = await api.call("person:ledger", { personId: p.custom_id, fromDate, toDate });
     setProfileLedger(data);
+    const kayamData = await api.call("kayambaki:get", p.custom_id);
+    setPersonKayamBaki(kayamData);
     loadLedger(p.custom_id);
+    loadPersonMilk(p.custom_id);
   };
   useEffect(() => {
     if (!person) return;
@@ -78,186 +95,539 @@ export default function PersonProfilePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromDate, toDate]);
 
-  const milkTotal = profileLedger.milk.reduce((a, r) => a + Number(r.amount), 0);
+  const milkTotal = profileLedger.milk.reduce(
+    (a, r) => a + (Number(r.paid_amount) || Number(r.amount) || 0),
+    0
+  );
   const khadTotal = profileLedger.khad.reduce((a, r) => a + Number(r.amount), 0);
   const udhaarTotal = profileLedger.udhaar.reduce((a, r) => a + Number(r.amount), 0);
   const netBalance = milkTotal - khadTotal - udhaarTotal;
-  const chart = profileLedger.milk.map((m) => ({ date: m.entry_date.slice(5), liters: m.liters }));
+  const chart = profileLedger.milk.map((m) => ({
+    date: fmtDate(m.entry_date).slice(0, 5),
+    liters: m.liters
+  }));
 
-  const generateReceipt = async () => {
-    if (!person) return;
+  const generateReceipt = () => {
+    const selectedPerson = person;
+    const receiptMilk =
+      (milkEntries && milkEntries.length > 0)
+        ? milkEntries
+        : profileLedger.milk || [];
+    const khadEntries = profileLedger.khad || [];
+    const udhaarEntries = profileLedger.udhaar || [];
 
-    const receiptData = {
-      name: person.name,
-      custom_id: person.custom_id,
-      from_date: fromDate,
-      to_date: toDate,
-      milk_total: balance?.total_debit || 0,
-      khad_total: 0,
-      udhaar_total: 0,
-      previous_balance: 0,
-      paid_amount: balance?.total_debit || 0,
-      remaining: 0,
-      status: "clear"
-    };
-
-    if (ledger && ledger.length > 0) {
-      receiptData.khad_total = ledger
-        .filter((r) => r.entry_type === "khad_purchase")
-        .reduce((s, r) => s + (r.credit || 0), 0);
-      receiptData.udhaar_total = ledger
-        .filter((r) => r.entry_type === "udhaar")
-        .reduce((s, r) => s + (r.debit || 0), 0);
+    if (!selectedPerson) {
+      alert("व्यक्ती निवडा");
+      return;
     }
 
-    const net = receiptData.milk_total -
-      receiptData.khad_total - receiptData.udhaar_total;
-    receiptData.net_balance = net;
-    receiptData.status = net >= 0 ? "clear" : "pending";
+    const kayamBakiAmt = personKayamBaki?.amount || 0;
+    const kayamBakiRsn = personKayamBaki?.reason || "";
 
-    try {
-      const html = await api.call("receipt:html", receiptData);
-      if (html) {
-        setReceiptHtml(html);
-        setShowReceipt(true);
-        return;
-      }
-    } catch (e) { }
+    console.log("[Receipt] selectedPerson:", selectedPerson);
+    console.log("[Receipt] balance:", balance);
+    console.log("[Receipt] milkEntries:", receiptMilk);
+    console.log("[Receipt] khadEntries:", khadEntries);
+    console.log("[Receipt] udhaarEntries:", udhaarEntries);
 
-    const today = new Date();
+    const personId =
+      selectedPerson.custom_id ??
+      selectedPerson.customId ??
+      selectedPerson.id ??
+      "?";
+
+    const personName =
+      selectedPerson.name ??
+      selectedPerson.person_name ??
+      "?";
+
+    const calcMilk = (receiptMilk || [])
+      .filter((m) => {
+        if (!fromDate || !toDate) return true;
+        const from = m.from_date || m.entry_date;
+        const to = m.to_date || m.entry_date;
+        return from >= fromDate && to <= toDate;
+      })
+      .reduce(
+        (sum, m) =>
+          sum + (Number(m.paid_amount) || Number(m.amount) || 0),
+        0
+      );
+
+    const calcKhad = (khadEntries || [])
+      .filter((k) => {
+        if (!fromDate || !toDate) return true;
+        return k.entry_date >= fromDate && k.entry_date <= toDate;
+      })
+      .reduce(
+        (sum, k) =>
+          sum + (Number(k.amount) || 0) + (Number(k.hamali_charges) || 0),
+        0
+      );
+
+    const calcUdhaar = (udhaarEntries || [])
+      .filter((u) => u.is_settled !== 1)
+      .reduce((sum, u) => sum + (Number(u.amount) || 0), 0);
+
+    const finalMilkTotal =
+      calcMilk > 0 ? calcMilk : milkTotal > 0
+        ? milkTotal
+        : Number(balance?.total_debit) || 0;
+
+    const finalKhadTotal = calcKhad > 0 ? calcKhad : khadTotal;
+    const finalUdhaarTotal = calcUdhaar > 0 ? calcUdhaar : udhaarTotal;
+
+    const totalDeductions = finalKhadTotal + finalUdhaarTotal + kayamBakiAmt;
+    const netBalance = finalMilkTotal - totalDeductions;
+
+    console.log("[Receipt] Calculated:", {
+      personId,
+      personName,
+      finalMilkTotal,
+      finalKhadTotal,
+      finalUdhaarTotal,
+      netBalance
+    });
+
     const weekdays = [
-      "रविवार", "सोमवार", "मंगळवार",
-      "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार"
+      "रविवार", "सोमवार", "मंगळवार", "बुधवार",
+      "गुरुवार", "शुक्रवार", "शनिवार"
     ];
     const months = [
       "जानेवारी", "फेब्रुवारी", "मार्च", "एप्रिल",
       "मे", "जून", "जुलै", "ऑगस्ट",
       "सप्टेंबर", "ऑक्टोबर", "नोव्हेंबर", "डिसेंबर"
     ];
+    const now = new Date();
+    const dateStr =
+      `${now.getDate()}-${months[now.getMonth()]}` +
+      `-${now.getFullYear()} ` +
+      `(${weekdays[now.getDay()]})`;
 
-    const dateStr = `${today.getDate()}-${months[today.getMonth()]}-${today.getFullYear()} (${weekdays[today.getDay()]})`;
-
-    const udhaarRows = ledger
-      .filter((r) => r.entry_type === "udhaar")
-      .map((r) => `
-      <div class="row udhaar-row">
-        <span>• ₹${Number(r.debit).toLocaleString("en-IN")}
-        — ${r.entry_date}</span>
+    const udhaarRows = (udhaarEntries || [])
+      .filter((u) => u.is_settled !== 1)
+      .map(
+        (u) => `
+      <div style="
+        display:flex;
+        justify-content:space-between;
+        padding:3px 8px;
+        font-size:12px;
+        color:#555;
+      ">
+        <span>
+          • ${u.entry_date || ""}
+          ${u.reason ? `(${u.reason})` : ""}
+        </span>
+        <span>
+          ₹${Number(u.amount || 0).toLocaleString("en-IN")}
+        </span>
       </div>
-    `).join("");
+    `
+      )
+      .join("");
 
-    const fallbackHtml = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="UTF-8"/>
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600&display=swap');
-        * { margin:0; padding:0; box-sizing:border-box; }
-        body {
-          font-family: 'Noto Sans Devanagari', sans-serif;
-          width: 80mm; margin: 0 auto; padding: 8px;
-          font-size: 13px; line-height: 1.8; color: #111;
+    const groupByWeek = (entries) => {
+      if (!entries || entries.length === 0) return [];
+
+      console.log("[Receipt Week] entries:", entries);
+
+      const weeks = {};
+
+      entries.forEach((entry) => {
+        const amount =
+          Number(entry.paid_amount) ||
+          Number(entry.amount) ||
+          Number(entry.total) ||
+          0;
+
+        console.log(
+          "[Receipt Week] entry:",
+          entry.from_date,
+          "amount:",
+          amount,
+          "raw entry:",
+          entry
+        );
+
+        const dateStr =
+          entry.from_date ||
+          entry.entry_date ||
+          entry.date ||
+          "";
+
+        if (!dateStr) return;
+
+        const date = new Date(dateStr);
+        if (isNaN(date.getTime())) return;
+
+        const dayOfMonth = date.getDate();
+        let weekNum;
+        if (dayOfMonth <= 7) weekNum = 1;
+        else if (dayOfMonth <= 14) weekNum = 2;
+        else if (dayOfMonth <= 21) weekNum = 3;
+        else weekNum = 4;
+
+        const monthNames = [
+          "जाने", "फेब्रु", "मार्च", "एप्रिल",
+          "मे", "जून", "जुलै", "ऑग",
+          "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"
+        ];
+
+        const monthYear = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+        const monthLabel =
+          `${monthNames[date.getMonth()]} ${date.getFullYear()}`;
+
+        const weekKey = `${monthYear}-W${weekNum}`;
+
+        if (!weeks[weekKey]) {
+          weeks[weekKey] = {
+            weekNum,
+            monthYear,
+            monthLabel,
+            label: `${monthLabel} — आठवडा ${weekNum}`,
+            entries: [],
+            totalAmount: 0,
+            days: 0,
+            weekStart: weekNum === 1 ? 1 :
+              weekNum === 2 ? 8 :
+                weekNum === 3 ? 15 : 22,
+            weekEnd: weekNum === 1 ? 7 :
+              weekNum === 2 ? 14 :
+                weekNum === 3 ? 21 : 31
+          };
         }
-        .center { text-align: center; }
-        .title { font-size: 14px; font-weight: 600; }
-        .divider { border-top: 1px dashed #999;
-          margin: 8px 0; }
-        .row { display: flex;
-          justify-content: space-between; padding: 3px 0; }
-        .milk-row { background: #E8F5E9;
-          border-left: 3px solid #4CAF50; padding: 4px 6px; }
-        .khad-row { background: #FFEBEE;
-          border-left: 3px solid #F44336; padding: 4px 6px; }
-        .udhaar-row { background: #FFEBEE;
-          border-left: 3px solid #F44336; padding: 4px 6px; }
-        .total-row { font-weight: 600; font-size: 14px; }
-        .status-clear { background: #E8F5E9; color: #1B5E20;
-          text-align:center; padding: 6px;
-          border-radius: 4px; font-weight: 600; }
-        .status-pending { background: #FFEBEE; color: #B71C1C;
-          text-align:center; padding: 6px;
-          border-radius: 4px; font-weight: 600; }
-        @media print {
-          body { width: 80mm; }
-          .milk-row { background: white;
-            border-left: 3px solid black; }
-          .khad-row, .udhaar-row { background: #f0f0f0;
-            border-left: 3px solid black; }
-        }
-      </style>
-    </head>
-    <body>
-      <div class="center">
-        <div class="title">
-          🌾 भगवानकृपा दूध संकलन व पशुखाद्य केंद्र 🌾
-        </div>
-        <div style="font-size:11px;color:#555;margin-top:2px;">
-          पावती दिनांक: ${dateStr}
-        </div>
-      </div>
-      <div class="divider"></div>
-      <div class="row">
-        <span>नाव: <strong>${receiptData.name}</strong></span>
-        <span>क्र.: <strong>${receiptData.custom_id}</strong></span>
-      </div>
-      <div style="font-size:11px;color:#555;">
-        कालावधी: ${receiptData.from_date || "—"} ते ${receiptData.to_date || "—"}
-      </div>
-      <div class="divider"></div>
-      <div class="row milk-row">
-        <span>🥛 दूध पैसे (मिळणारे)</span>
-        <span>₹${Number(receiptData.milk_total).toLocaleString("en-IN")}</span>
-      </div>
-      <div class="row khad-row">
-        <span>🐂 खाद्य पैसे (द्यायचे)</span>
-        <span>₹${Number(receiptData.khad_total).toLocaleString("en-IN")}</span>
-      </div>
-      ${receiptData.udhaar_total > 0 ? `
-      <div class="udhaar-row">
-        <div class="row">
-          <span>💰 उधार</span>
-          <span>₹${Number(receiptData.udhaar_total).toLocaleString("en-IN")}</span>
-        </div>
-        ${udhaarRows}
-      </div>` : ""}
-      <div class="divider"></div>
-      <div class="row">
-        <span>एकूण मिळकत</span>
-        <span>₹${Number(receiptData.milk_total).toLocaleString("en-IN")}</span>
-      </div>
-      <div class="row">
-        <span>एकूण देयके</span>
-        <span>₹${Number(receiptData.khad_total + receiptData.udhaar_total).toLocaleString("en-IN")}</span>
-      </div>
-      <div class="row total-row">
-        <span>एकूण</span>
-        <span>₹${Math.abs(net).toLocaleString("en-IN")} ${net >= 0 ? "मिळणारे" : "द्यायचे"}</span>
-      </div>
-      <div class="divider"></div>
-      <div class="${net >= 0 ? "status-clear" : "status-pending"}">
-        ${net >= 0 ? "✅ हिशोब क्लिअर" : "⚠ ₹" + Math.abs(net).toLocaleString("en-IN") + " बाकी आहे"}
-      </div>
-      <div class="divider"></div>
-      <div class="center" style="font-size:11px;color:#666;">
-        मंजूर: भगवानकृपा मालक
-      </div>
-    </body>
-    </html>
+
+        weeks[weekKey].entries.push(entry);
+        weeks[weekKey].totalAmount += amount;
+        weeks[weekKey].days += 1;
+      });
+
+      console.log("[Receipt Week] groups:", weeks);
+
+      return Object.values(weeks).sort(
+        (a, b) =>
+          a.monthYear.localeCompare(b.monthYear) || a.weekNum - b.weekNum
+      );
+    };
+
+    const weekGroups = groupByWeek(
+      (receiptMilk || []).filter((m) => {
+        if (!fromDate || !toDate) return true;
+        return (
+          (m.from_date || m.entry_date) >= fromDate &&
+          (m.to_date || m.entry_date) <= toDate
+        );
+      })
+    );
+
+    const milkRows = weekGroups
+      .map((week) => {
+        const amount = Number(week.totalAmount) || 0;
+
+        return `
+    <div style="
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 8px;
+      border-bottom: 1px solid rgba(76,175,80,0.15);
+      font-size: 12px;
+    ">
+      <span style="color:#333; flex:2">
+        ${week.label}
+      </span>
+      <span style="
+        color: #666;
+        font-size: 11px;
+        flex: 1;
+        text-align: center;
+      ">
+        ${week.days} दिवस
+      </span>
+      <span style="
+        color: ${amount > 0 ? "#1B5E20" : "#999"};
+        font-weight: ${amount > 0 ? "600" : "400"};
+        flex: 1;
+        text-align: right;
+      ">
+        ₹${amount.toLocaleString("en-IN")}
+      </span>
+    </div>
   `;
+      })
+      .join("");
 
-    setReceiptHtml(fallbackHtml);
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8"/>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&display=swap');
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      font-family: 'Noto Sans Devanagari', sans-serif;
+      width: 80mm;
+      margin: 0 auto;
+      padding: 8px;
+      font-size: 13px;
+      line-height: 1.9;
+      color: #111;
+    }
+    .center { text-align: center; }
+    .title { font-size: 14px; font-weight: 700; }
+    .divider {
+      border-top: 1px dashed #999;
+      margin: 8px 0;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      padding: 4px 0;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #555;
+      margin: 6px 0 2px;
+    }
+    .milk-section {
+      background: #E8F5E9;
+      border-left: 3px solid #4CAF50;
+      padding: 6px 8px;
+      margin: 4px 0;
+      border-radius: 0 4px 4px 0;
+    }
+    .khad-section {
+      background: #FFEBEE;
+      border-left: 3px solid #F44336;
+      padding: 6px 8px;
+      margin: 4px 0;
+      border-radius: 0 4px 4px 0;
+    }
+    .udhaar-section {
+      background: #FFEBEE;
+      border-left: 3px solid #F44336;
+      padding: 6px 8px;
+      margin: 4px 0;
+      border-radius: 0 4px 4px 0;
+    }
+    .total-row {
+      font-weight: 700;
+      font-size: 14px;
+      padding: 6px 0;
+    }
+    .status-clear {
+      background: #E8F5E9;
+      color: #1B5E20;
+      text-align: center;
+      padding: 8px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .status-pending {
+      background: #FFEBEE;
+      color: #B71C1C;
+      text-align: center;
+      padding: 8px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    @media print {
+      body { width: 80mm; }
+      .milk-section {
+        background: white !important;
+        border-left: 3px solid black;
+      }
+      .khad-section, .udhaar-section {
+        background: #f5f5f5 !important;
+        border-left: 3px solid black;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div class="title">
+      🌾 भगवानकृपा दूध संकलन व पशुखाद्य केंद्र 🌾
+    </div>
+    <div style="font-size:11px;color:#666;margin-top:3px">
+      पावती दिनांक: ${dateStr}
+    </div>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="row">
+    <span>नाव: <strong>${personName}</strong></span>
+    <span>क्र.: <strong>${personId}</strong></span>
+  </div>
+  <div style="font-size:11px;color:#666;margin-bottom:4px">
+    कालावधी: ${fromDate || "—"} ते ${toDate || "—"}
+  </div>
+
+  <div class="divider"></div>
+
+  ${finalMilkTotal > 0 ? `
+  <div class="milk-section">
+    <div class="row">
+      <span>🥛 दूध पगार (मिळणारे)</span>
+      <span style="font-weight:700;color:#1B5E20">
+        ₹${finalMilkTotal.toLocaleString("en-IN")}
+      </span>
+    </div>
+    ${weekGroups.length > 0 ? `
+    <div style="margin-top:6px;
+      border-top:1px solid #C8E6C9;">
+      <div style="
+        display: flex;
+        justify-content: space-between;
+        padding: 3px 8px;
+        font-size: 10px;
+        color: #888;
+        font-weight: 600;
+        border-bottom: 1px solid #C8E6C9;
+        margin-top: 6px;
+      ">
+        <span style="flex:2">आठवडा</span>
+        <span style="flex:1; text-align:center">दिवस</span>
+        <span style="flex:1; text-align:right">रक्कम</span>
+      </div>
+      ${milkRows}
+    </div>
+  ` : ""}
+  </div>
+  ` : `
+  <div class="row" style="color:#aaa">
+    <span>🥛 दूध पगार</span>
+    <span>₹0.00</span>
+  </div>
+  `}
+
+  ${finalKhadTotal > 0 ? `
+  <div class="khad-section">
+    <div class="row">
+      <span>🐂 खाद्य पैसे (द्यायचे)</span>
+      <span style="font-weight:700;color:#C62828">
+        ₹${finalKhadTotal.toLocaleString("en-IN")}
+      </span>
+    </div>
+  </div>
+  ` : ""}
+
+  ${finalUdhaarTotal > 0 ? `
+  <div class="udhaar-section">
+    <div style="font-weight:600;font-size:12px;
+      color:#C62828;margin-bottom:2px">
+      💸 उधार (द्यायचे)
+    </div>
+    ${udhaarRows}
+    <div class="row" style="font-weight:700;
+      color:#C62828;border-top:1px solid #FFCDD2;
+      margin-top:4px;padding-top:4px">
+      <span>एकूण उधार</span>
+      <span>₹${finalUdhaarTotal.toLocaleString("en-IN")}</span>
+    </div>
+  </div>
+  ` : ""}
+
+  ${kayamBakiAmt > 0 ? `
+  <div style="
+    background:#FCE4EC;
+    border-left:3px solid #E91E63;
+    padding:6px 8px;
+    margin:4px 0;
+    border-radius:0 4px 4px 0;
+  ">
+    <div style="
+      display:flex;justify-content:space-between;
+      font-size:13px;
+    ">
+      <span style="color:#880E4F;font-weight:600;">
+        🔴 कायमबाकी
+        ${kayamBakiRsn ? `(${kayamBakiRsn})` : ""}
+      </span>
+      <span style="color:#880E4F;font-weight:700;">
+        -₹${Number(kayamBakiAmt).toLocaleString("en-IN")}
+      </span>
+    </div>
+  </div>
+  ` : ""}
+
+  <div class="divider"></div>
+
+  <div class="row">
+    <span>एकूण मिळकत</span>
+    <span style="color:#2E7D32;font-weight:600">
+      ₹${finalMilkTotal.toLocaleString("en-IN")}
+    </span>
+  </div>
+  <div class="row">
+    <span>एकूण देयके</span>
+    <span style="color:#C62828;font-weight:600">
+      ₹${(finalKhadTotal + finalUdhaarTotal + kayamBakiAmt).toLocaleString("en-IN")}
+    </span>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="row total-row">
+    <span>एकूण शिल्लक</span>
+    <span style="color:${
+      netBalance >= 0 ? "#1B5E20" : "#B71C1C"
+    }">
+      ₹${Math.abs(netBalance).toLocaleString("en-IN")}
+      ${netBalance >= 0 ? "मिळणारे" : "द्यायचे"}
+    </span>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="${netBalance >= 0 ? "status-clear" : "status-pending"}">
+    ${netBalance === 0
+      ? "✅ हिशोब क्लिअर"
+      : netBalance > 0
+        ? `✅ मालकाने ₹${netBalance.toLocaleString("en-IN")} द्यायचे`
+        : `⚠ शेतकऱ्याने ₹${Math.abs(netBalance).toLocaleString("en-IN")} द्यायचे`
+    }
+  </div>
+
+  <div class="divider"></div>
+  <div class="center"
+    style="font-size:11px;color:#888">
+    मंजूर: भगवानकृपा मालक
+  </div>
+</body>
+</html>`;
+
+    setReceiptHtml(html);
     setShowReceipt(true);
   };
 
   const handlePrint = () => {
-    const printWindow = window.open("", "_blank", "width=400,height=600");
+    if (!receiptHtml) return;
+
+    const printWindow = window.open(
+      "",
+      "_blank",
+      "width=450,height=700,scrollbars=yes"
+    );
+
+    if (!printWindow) {
+      alert("Popup blocked! Browser settings मध्ये popup allow करा.");
+      return;
+    }
+
     printWindow.document.write(receiptHtml);
     printWindow.document.close();
     printWindow.focus();
+
     setTimeout(() => {
       printWindow.print();
-    }, 500);
+    }, 800);
   };
 
   return <div className="grid grid-cols-[1fr_420px] gap-4">
@@ -410,11 +780,11 @@ export default function PersonProfilePage() {
           )}
         </div>
         <p>क्र.: {person.custom_id} | मोबाइल: {person.mobile || "-"}</p>
-        <p>जोडणी दिनांक: {person.joined_date || "-"}</p>
-        <p>शेवटचा हिशोब: {profileLedger.lastSettlement}</p>
+        <p>जोडणी दिनांक: {fmtDate(person.joined_date)}</p>
+        <p>शेवटचा हिशोब: {fmtDate(profileLedger.lastSettlement)}</p>
         <div className="grid grid-cols-2 gap-3 mt-3">
-          <input className="input" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-          <input className="input" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          <DateInput value={fromDate} onChange={setFromDate} />
+          <DateInput value={toDate} onChange={setToDate} />
         </div>
         <button className="btn mt-3" onClick={() => pick(person)}>पाहा</button>
       </div>}
@@ -491,7 +861,7 @@ export default function PersonProfilePage() {
                           borderBottom: "1px solid rgba(0,0,0,0.05)",
                           whiteSpace: "nowrap", color: "#555", fontSize: 12
                         }}>
-                          {row.entry_date}
+                          {fmtDate(row.entry_date)}
                         </td>
                         <td style={{
                           padding: "9px 12px",
@@ -609,6 +979,29 @@ export default function PersonProfilePage() {
                         ? "✅ मालकाने द्यायचे"
                         : "⚠ शेतकऱ्याने द्यायचे"}
                     </div>
+                    {personKayamBaki && personKayamBaki.amount > 0 && (
+                      <div style={{
+                        marginTop: 8,
+                        padding: "6px 10px",
+                        background: "#FCE4EC",
+                        borderRadius: 6,
+                        borderLeft: "3px solid #E91E63",
+                        fontSize: 12
+                      }}>
+                        <span style={{ color: "#880E4F", fontWeight: 600 }}>
+                          🔴 कायमबाकी: ₹{Number(personKayamBaki.amount)
+                            .toLocaleString("en-IN")}
+                        </span>
+                        {personKayamBaki.reason && (
+                          <span style={{ color: "#888", marginLeft: 6 }}>
+                            ({personKayamBaki.reason})
+                          </span>
+                        )}
+                        <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>
+                          प्रत्येक हिशोबात वजा होते
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

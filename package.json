@@ -1,21 +1,27 @@
 {
   "name": "dairy-app",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "description": "भगवानकृपा दूध संकलन व पशुखाद्य केंद्र",
+  "author": "भगवानकृपा डेअरी",
   "private": true,
   "engines": {
     "node": "20.x"
   },
   "main": "electron/main.js",
   "scripts": {
-    "postinstall": "node scripts/postinstall.js",
+    "postinstall": "electron-builder install-app-deps",
     "rebuild:native": "npm rebuild better-sqlite3",
     "rebuild:electron": "electron-rebuild -f -w better-sqlite3",
+    "verify:backend": "node scripts/verify-backend.js",
+    "verify:electron": "electron scripts/verify-electron-ipc.js",
+    "build:icon": "node scripts/build-icon.mjs",
+    "embed:icon": "node scripts/embed-exe-icon.js",
     "dev": "concurrently \"next dev -p 3000\" \"wait-on tcp:3000 && electron .\"",
     "dev:web": "next dev -p 3000",
     "next:build": "next build",
     "build": "npm run next:build",
     "start": "next start",
-    "build:desktop": "npm run next:build && electron-builder",
+    "build:desktop": "npm run build:icon && npm run next:build && electron-builder",
     "start:desktop": "NODE_ENV=production electron ."
   },
   "dependencies": {
@@ -28,33 +34,68 @@
     "recharts": "^2.12.7"
   },
   "devDependencies": {
+    "@electron/rebuild": "^4.0.4",
     "autoprefixer": "^10.4.19",
     "concurrently": "^9.0.1",
     "electron": "^31.2.1",
     "electron-builder": "^24.13.3",
+    "png-to-ico": "^3.0.1",
     "postcss": "^8.4.40",
+    "rcedit": "^4.0.1",
+    "sharp": "^0.34.5",
     "tailwindcss": "^3.4.7",
     "wait-on": "^8.0.1"
   },
   "build": {
+    "afterPack": "scripts/after-pack.js",
     "appId": "com.bhagwankrupa.dairy",
-    "productName": "भगवानकृपा - दूध व पशुखाद्य व्यवस्थापन",
-    "files": [
-      "electron/**/*",
-      ".next/**/*",
-      "public/**/*",
-      "src/**/*",
-      "package.json",
-      "node_modules/**/*"
-    ],
-    "asar": true,
+    "productName": "भगवानकृपा डेअरी",
     "win": {
       "target": "nsis",
-      "icon": "public/icon.ico"
+      "icon": "public/icon.ico",
+      "signAndEditExecutable": false
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "oneClick": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "भगवानकृपा डेअरी",
+      "installerIcon": "public/icon.ico",
+      "uninstallerIcon": "public/icon.ico",
+      "deleteAppDataOnUninstall": false
+    },
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**/*",
+      ".next/**/*"
+    ],
+    "files": [
+      "electron/**/*",
+      "public/**/*",
+      "package.json",
+      "next.config.mjs",
+      "node_modules/**/*",
+      ".next/**/*",
+      "src/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": ".next",
+        "to": "app/.next",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "public",
+        "to": "app/public",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "public"
     }
   }
 }

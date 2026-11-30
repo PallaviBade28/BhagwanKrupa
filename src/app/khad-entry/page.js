@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Toast, useToast } from "@/components/ui";
+import { DateInput, Toast, useToast } from "@/components/ui";
 import { fmtMoney, todayDate } from "@/lib/format";
 import api from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -13,25 +13,124 @@ const rowStyle = (type) => {
   return {};
 };
 
+function EditDeleteButtons({ onEdit, onDelete }) {
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  return (
+    <div style={{ display: "flex", gap: 4 }}>
+      <button
+        type="button"
+        onClick={onEdit}
+        title="संपादन करा"
+        style={{
+          padding: "4px 8px",
+          background: "#E3F2FD",
+          color: "#1565C0",
+          border: "1px solid #90CAF9",
+          borderRadius: 6,
+          cursor: "pointer",
+          fontSize: 12,
+          fontWeight: 500
+        }}
+      >
+        ✏️ बदला
+      </button>
+      {!showDeleteConfirm ? (
+        <button
+          type="button"
+          onClick={() => setShowDeleteConfirm(true)}
+          title="हटवा"
+          style={{
+            padding: "4px 8px",
+            background: "#FFEBEE",
+            color: "#C62828",
+            border: "1px solid #FFCDD2",
+            borderRadius: 6,
+            cursor: "pointer",
+            fontSize: 12,
+            fontWeight: 500
+          }}
+        >
+          🗑️ हटवा
+        </button>
+      ) : (
+        <div style={{ display: "flex", gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => {
+              onDelete();
+              setShowDeleteConfirm(false);
+            }}
+            style={{
+              padding: "4px 8px",
+              background: "#C62828",
+              color: "white",
+              border: "none",
+              borderRadius: 6,
+              cursor: "pointer",
+              fontSize: 11,
+              fontWeight: 600
+            }}
+          >
+            हो, हटवा
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDeleteConfirm(false)}
+            style={{
+              padding: "4px 8px",
+              background: "#f5f5f5",
+              border: "1px solid #ddd",
+              borderRadius: 6,
+              cursor: "pointer",
+              fontSize: 11
+            }}
+          >
+            नाही
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function KhadEntryPage() {
   const idRef = useRef(null);
   const router = useRouter();
   const [cats, setCats] = useState([]);
-  const [rows, setRows] = useState([]);
+  const [todayEntries, setTodayEntries] = useState([]);
   const [personName, setPersonName] = useState("");
   const [hamaliOn, setHamaliOn] = useState(false);
-  const [form, setForm] = useState({ person_custom_id: "", entry_date: todayDate(), category_id: "", bories: "", rate: "" });
+  const [form, setForm] = useState({
+    editId: null,
+    person_custom_id: "",
+    entry_date: todayDate(),
+    category_id: "",
+    bories: "",
+    rate: ""
+  });
+  const [isEditing, setIsEditing] = useState(false);
   const [lowStockAlert, setLowStockAlert] = useState(null);
   const [stockWarning, setStockWarning] = useState(null);
   const [rateInfo, setRateInfo] = useState("");
-  const { message, show } = useToast();
+  const { message, show: showToast } = useToast();
   const subcats = useMemo(() => cats.filter((c) => String(c.id) === String(form.category_id)), [cats, form.category_id]);
-  const load = () => api.call("today:tables").then((r) => setRows(r?.khad || []));
+
+  const loadTodayEntries = async (date) => {
+    const today = date || todayDate();
+    const entries = await api.call("khad:today", today);
+    setTodayEntries(entries || []);
+  };
+
   useEffect(() => {
     api.call("khad:category:list").then((res) => setCats(res || []));
-    load();
+    loadTodayEntries(todayDate());
     idRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    loadTodayEntries(form.entry_date);
+  }, [form.entry_date]);
   const onIdEnter = async (e) => {
     if (e.key !== "Enter") return;
     const list = await api.call("persons:search", form.person_custom_id);
@@ -65,25 +164,36 @@ export default function KhadEntryPage() {
   const doActualSave = async () => {
     const b = Number(form.bories || 0);
     const hamaliCharges = hamaliOn ? b * 5 : 0;
-    const result = await api.call("khad:add", {
-      ...form,
+    const payload = {
       person_custom_id: Number(form.person_custom_id),
       category_id: Number(form.category_id),
       bories: b,
       rate: Number(form.rate),
-      hamali_charges: hamaliCharges
-    });
+      hamali_charges: hamaliCharges,
+      entry_date: form.entry_date
+    };
+
+    if (isEditing && form.editId) {
+      await api.call("khad:update", { id: form.editId, ...payload });
+      showToast("✓ नोंद अपडेट झाली");
+      clearAfterSave();
+      await loadTodayEntries(form.entry_date);
+      setTimeout(() => idRef.current?.focus(), 100);
+      return;
+    }
+
+    const result = await api.call("khad:add", payload);
     if (result?.ok || result?.success) {
-      show("यशस्वीरित्या जतन केले");
-      if (result?.low_stock_alert) {
+      showToast("✓ खाद्य नोंद जतन झाली");
+      clearAfterSave();
+      await loadTodayEntries(form.entry_date);
+      setTimeout(() => idRef.current?.focus(), 100);
+      if (result.low_stock_alert) {
         setLowStockAlert({
-          item: `${result.category_name} — ${result.subcategory_name}`,
+          item: `${result.category_name}`,
           remaining: result.remaining_bories
         });
-      } else {
-        clearAfterSave();
       }
-      load();
     }
   };
 
@@ -102,7 +212,15 @@ export default function KhadEntryPage() {
     await doActualSave();
   };
   const clearAfterSave = () => {
-    setForm({ person_custom_id: "", entry_date: todayDate(), category_id: "", bories: "", rate: "" });
+    setForm({
+      editId: null,
+      person_custom_id: "",
+      entry_date: todayDate(),
+      category_id: "",
+      bories: "",
+      rate: ""
+    });
+    setIsEditing(false);
     setHamaliOn(false);
     setPersonName("");
     setRateInfo("");
@@ -210,9 +328,23 @@ export default function KhadEntryPage() {
     )}
     <div className="card space-y-3">
       <h2 className="text-xl font-semibold">पशुखाद्य नोंद</h2>
+      {isEditing ? (
+        <div
+          style={{
+            background: "#E3F2FD",
+            padding: "8px 12px",
+            borderRadius: 8,
+            fontSize: 13,
+            color: "#1565C0",
+            fontWeight: 500
+          }}
+        >
+          ✏️ नोंद संपादन होत आहे — बदल करा आणि &quot;अपडेट करा&quot; दाबा
+        </div>
+      ) : null}
       <input ref={idRef} className="input" placeholder="व्यक्ती क्र." value={form.person_custom_id} onKeyDown={onIdEnter} onChange={(e) => setForm({ ...form, person_custom_id: e.target.value.replace(/\D/g, "") })} />
       <div className="text-sm">{personName || "नाव"}</div>
-      <input className="input" type="date" value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} />
+      <DateInput value={form.entry_date} onChange={(entry_date) => setForm({ ...form, entry_date })} />
       <select className="input" value={form.category_id} onChange={(e) => handleCategoryChange(e.target.value)}><option value="">श्रेणी निवडा</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.category_name} - {c.subcategory_name}</option>)}</select>
       <div className="text-xs text-textSecondary">{subcats[0]?.subcategory_name || ""}</div>
       <HamaliToggle value={hamaliOn} onChange={setHamaliOn} />
@@ -228,31 +360,136 @@ export default function KhadEntryPage() {
       )}
       <div className="text-2xl font-semibold text-dueRed">{fmtMoney(total)}</div>
       {hamaliOn && <div className="text-sm text-warnAmber">हमाली: {fmtMoney(hamaliCharges)} ({bories} बोऱ्या × ₹5)</div>}
-      <button className="btn w-full" onClick={handleSave}>जतन करा</button>
+      <button className="btn w-full" onClick={handleSave}>
+        {isEditing ? "अपडेट करा" : "जतन करा"}
+      </button>
+      {isEditing && (
+        <button
+          type="button"
+          onClick={clearAfterSave}
+          style={{
+            width: "100%",
+            padding: "10px",
+            background: "#f5f5f5",
+            border: "1px solid #ddd",
+            borderRadius: 8,
+            cursor: "pointer",
+            fontSize: 13
+          }}
+        >
+          रद्द करा
+        </button>
+      )}
     </div>
     <div className="card">
       <h3 className="font-semibold mb-2">आजची खाद्य नोंद</h3>
-      <table className="w-full text-sm"><thead><tr><th>क्र.</th><th>नाव</th><th>बोऱ्या</th><th>दर</th><th>रक्कम</th></tr></thead><tbody>
-        {rows.map((r, i) => {
-          const rowTotal = Number(r.amount || 0) + Number(r.hamali_charges || 0);
-          const hasHamali = Number(r.hamali_charges || 0) > 0;
-          return (
-            <tr
-              key={r.id}
-              style={{ ...rowStyle("khad"), borderLeft: "4px solid #F44336" }}
-            >
-              <td>{r.person_custom_id}</td>
-              <td>
-                <div>{r.name}</div>
-                {hasHamali && <div style={{ color: "#E65100", fontSize: 12 }}>हमाली: ₹{Number(r.hamali_charges || 0).toFixed(2)}</div>}
+      <table className="w-full text-sm">
+        <thead>
+          <tr>
+            <th>क्र.</th>
+            <th>नाव</th>
+            <th>श्रेणी</th>
+            <th>बोऱ्या</th>
+            <th>दर</th>
+            <th>रक्कम</th>
+            <th>कृती</th>
+          </tr>
+        </thead>
+        <tbody>
+          {todayEntries.length === 0 ? (
+            <tr>
+              <td
+                colSpan={7}
+                style={{
+                  textAlign: "center",
+                  padding: 20,
+                  color: "#aaa",
+                  fontSize: 13
+                }}
+              >
+                आजच्या खाद्य नोंदी नाहीत
               </td>
-              <td>{r.bories}</td>
-              <td>{r.rate}</td>
-              <td>{rowTotal.toFixed(2)}</td>
             </tr>
-          );
-        })}
-      </tbody></table>
+          ) : (
+            todayEntries.map((row, i) => (
+              <tr
+                key={row.id || i}
+                style={{
+                  background: "#FFEBEE",
+                  borderLeft: "3px solid #F44336"
+                }}
+              >
+                <td style={{ padding: "8px 10px" }}>{row.person_custom_id}</td>
+                <td style={{ padding: "8px 10px" }}>{row.person_name || "—"}</td>
+                <td style={{ padding: "8px 10px" }}>
+                  {row.category_name} — {row.subcategory_name}
+                </td>
+                <td style={{ padding: "8px 10px", textAlign: "right" }}>{row.bories}</td>
+                <td style={{ padding: "8px 10px", textAlign: "right" }}>
+                  ₹{Number(row.rate || 0).toLocaleString("en-IN")}
+                </td>
+                <td
+                  style={{
+                    padding: "8px 10px",
+                    color: "#C62828",
+                    fontWeight: 600,
+                    textAlign: "right"
+                  }}
+                >
+                  ₹{Number((row.amount || 0) + (row.hamali_charges || 0)).toLocaleString("en-IN")}
+                  {row.hamali_charges > 0 && (
+                    <div style={{ fontSize: 10, color: "#E65100", fontWeight: 400 }}>
+                      हमाली: ₹{row.hamali_charges}
+                    </div>
+                  )}
+                </td>
+                <td style={{ padding: "8px 10px" }}>
+                  <EditDeleteButtons
+                    onEdit={() => {
+                      setForm({
+                        editId: row.id,
+                        person_custom_id: String(row.person_custom_id),
+                        category_id: String(row.category_id),
+                        bories: String(row.bories),
+                        rate: String(row.rate),
+                        entry_date: row.entry_date
+                      });
+                      setHamaliOn(Number(row.hamali_charges || 0) > 0);
+                      setPersonName(row.person_name || row.name || "");
+                      setIsEditing(true);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    onDelete={async () => {
+                      await api.call("khad:delete", row.id);
+                      showToast("✓ नोंद हटवली");
+                      await loadTodayEntries(form.entry_date);
+                    }}
+                  />
+                </td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          padding: "10px 12px",
+          background: "#FFF5F5",
+          borderTop: "2px solid #FFCDD2",
+          fontWeight: 600,
+          fontSize: 13
+        }}
+      >
+        <span>आजच्या एकूण नोंदी: {todayEntries.length}</span>
+        <span style={{ color: "#C62828" }}>
+          एकूण रक्कम: ₹
+          {todayEntries
+            .reduce((s, r) => s + (r.amount || 0) + (r.hamali_charges || 0), 0)
+            .toLocaleString("en-IN")}
+        </span>
+      </div>
     </div>
   </div>;
 }

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Toast, useToast } from "@/components/ui";
-import { todayDate } from "@/lib/format";
+import { DateInput, Toast, useToast } from "@/components/ui";
+import { fmtDate, todayDate } from "@/lib/format";
 import api from "@/lib/api";
 
 function PasswordGate({ children }) {
@@ -147,45 +147,307 @@ const rowStyle = (type) => {
   return {};
 };
 
+function EditDeleteButtons({ onEdit, onDelete }) {
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  return (
+    <div style={{ display: "flex", gap: 4 }}>
+      <button
+        type="button"
+        onClick={onEdit}
+        title="संपादन करा"
+        style={{
+          padding: "4px 8px",
+          background: "#E3F2FD",
+          color: "#1565C0",
+          border: "1px solid #90CAF9",
+          borderRadius: 6,
+          cursor: "pointer",
+          fontSize: 12,
+          fontWeight: 500
+        }}
+      >
+        ✏️ बदला
+      </button>
+      {!showDeleteConfirm ? (
+        <button
+          type="button"
+          onClick={() => setShowDeleteConfirm(true)}
+          title="हटवा"
+          style={{
+            padding: "4px 8px",
+            background: "#FFEBEE",
+            color: "#C62828",
+            border: "1px solid #FFCDD2",
+            borderRadius: 6,
+            cursor: "pointer",
+            fontSize: 12,
+            fontWeight: 500
+          }}
+        >
+          🗑️ हटवा
+        </button>
+      ) : (
+        <div style={{ display: "flex", gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => {
+              onDelete();
+              setShowDeleteConfirm(false);
+            }}
+            style={{
+              padding: "4px 8px",
+              background: "#C62828",
+              color: "white",
+              border: "none",
+              borderRadius: 6,
+              cursor: "pointer",
+              fontSize: 11,
+              fontWeight: 600
+            }}
+          >
+            हो, हटवा
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDeleteConfirm(false)}
+            style={{
+              padding: "4px 8px",
+              background: "#f5f5f5",
+              border: "1px solid #ddd",
+              borderRadius: 6,
+              cursor: "pointer",
+              fontSize: 11
+            }}
+          >
+            नाही
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const emptyForm = () => ({
+  editId: null,
+  person_custom_id: "",
+  amount: "",
+  entry_date: todayDate(),
+  reason: ""
+});
+
 export default function UdhaarPage() {
-  const { message, show } = useToast();
-  const [form, setForm] = useState({ person_custom_id: "", amount: "", entry_date: todayDate(), reason: "" });
-  const [rows, setRows] = useState([]);
-  const load = async () => {
-    const all = await api.call("persons:all");
-    const unsettled = [];
-    for (const p of all) {
-      const ledger = await api.call("person:ledger", { personId: p.custom_id, fromDate: "2000-01-01", toDate: todayDate() });
-      ledger.udhaar.filter((u) => !u.is_settled).forEach((u) => unsettled.push({ ...u, name: p.name, custom_id: p.custom_id }));
-    }
-    setRows(unsettled);
+  const { message, show: showToast } = useToast();
+  const idRef = useRef(null);
+  const [form, setForm] = useState(emptyForm());
+  const [entries, setEntries] = useState([]);
+  const [isEditing, setIsEditing] = useState(false);
+
+  const loadEntries = async () => {
+    const list = await api.call("udhaar:list");
+    setEntries(list || []);
   };
-  useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    loadEntries();
+  }, []);
+
+  const clearForm = () => {
+    setForm(emptyForm());
+    setIsEditing(false);
+  };
+
   const save = async () => {
-    await api.call("udhaar:add", { ...form, person_custom_id: Number(form.person_custom_id), amount: Number(form.amount) });
-    show("यशस्वीरित्या जतन केले");
-    setForm({ person_custom_id: "", amount: "", entry_date: todayDate(), reason: "" });
-    load();
+    if (!form.person_custom_id || !form.amount) {
+      showToast("⚠ व्यक्ती क्र. आणि रक्कम टाका");
+      return;
+    }
+
+    const payload = {
+      person_custom_id: Number(form.person_custom_id),
+      amount: Number(form.amount),
+      entry_date: form.entry_date,
+      reason: form.reason
+    };
+
+    try {
+      if (form.editId != null && form.editId !== "") {
+        const result = await api.call("udhaar:update", {
+          id: Number(form.editId),
+          ...payload
+        });
+        if (result?.ok) {
+          showToast("✓ नोंद अपडेट झाली");
+          clearForm();
+          await loadEntries();
+          setTimeout(() => idRef.current?.focus(), 100);
+        } else {
+          showToast("⚠ अपडेट करता आले नाही");
+        }
+        return;
+      }
+
+      const result = await api.call("udhaar:add", payload);
+      if (result?.ok) {
+        showToast("✓ उधार नोंद जतन झाली");
+        clearForm();
+        await loadEntries();
+        setTimeout(() => idRef.current?.focus(), 100);
+      } else {
+        showToast("⚠ जतन करता आले नाही");
+      }
+    } catch (e) {
+      showToast(`⚠ Error: ${e.message}`);
+    }
   };
+
   return (
     <PasswordGate>
       <div className="space-y-4">
         <Toast message={message} />
+
+        {isEditing ? (
+          <div
+            className="card"
+            style={{
+              background: "#E3F2FD",
+              padding: "8px 12px",
+              fontSize: 13,
+              color: "#1565C0",
+              fontWeight: 500
+            }}
+          >
+            ✏️ नोंद संपादन होत आहे — बदल करा आणि &quot;अपडेट करा&quot; दाबा
+          </div>
+        ) : null}
+
         <div className="card grid grid-cols-5 gap-3">
-          <input className="input" placeholder="व्यक्ती क्र." value={form.person_custom_id} onChange={(e) => setForm({ ...form, person_custom_id: e.target.value.replace(/\D/g, "") })} />
-          <input className="input" placeholder="रक्कम" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-          <input className="input" type="date" value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} />
-          <input className="input" placeholder="कारण" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
-          <button className="btn" onClick={save}>जतन करा</button>
+          <input
+            ref={idRef}
+            className="input"
+            placeholder="व्यक्ती क्र."
+            value={form.person_custom_id}
+            onChange={(e) =>
+              setForm({ ...form, person_custom_id: e.target.value.replace(/\D/g, "") })
+            }
+          />
+          <input
+            className="input"
+            placeholder="रक्कम"
+            value={form.amount}
+            onChange={(e) => setForm({ ...form, amount: e.target.value })}
+          />
+          <DateInput
+            value={form.entry_date}
+            onChange={(entry_date) => setForm({ ...form, entry_date })}
+          />
+          <input
+            className="input"
+            placeholder="कारण"
+            value={form.reason}
+            onChange={(e) => setForm({ ...form, reason: e.target.value })}
+          />
+          <button className="btn" onClick={save}>
+            {isEditing ? "अपडेट करा" : "जतन करा"}
+          </button>
         </div>
+
+        {isEditing && (
+          <button
+            type="button"
+            onClick={clearForm}
+            style={{
+              width: "100%",
+              maxWidth: 200,
+              padding: "10px",
+              background: "#f5f5f5",
+              border: "1px solid #ddd",
+              borderRadius: 8,
+              cursor: "pointer",
+              fontSize: 13
+            }}
+          >
+            रद्द करा
+          </button>
+        )}
+
         <div className="card">
           <h3 className="font-semibold mb-2">बाकी उधार यादी</h3>
-          <table className="w-full text-sm"><thead><tr><th>क्र.</th><th>नाव</th><th>रक्कम</th><th>दिनांक</th><th>कारण</th></tr></thead>
-            <tbody>{rows.map((r, i) => (
-              <tr key={r.id + "-" + i} style={{ ...rowStyle("udhaar"), borderLeft: "4px solid #F44336" }}>
-                <td>{r.custom_id}</td><td>{r.name}</td><td>{r.amount}</td><td>{r.entry_date}</td><td>{r.reason}</td>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th>क्र.</th>
+                <th>नाव</th>
+                <th>रक्कम</th>
+                <th>दिनांक</th>
+                <th>कारण</th>
+                <th>कृती</th>
               </tr>
-            ))}</tbody>
+            </thead>
+            <tbody>
+              {entries.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    style={{
+                      textAlign: "center",
+                      padding: 20,
+                      color: "#aaa",
+                      fontSize: 13
+                    }}
+                  >
+                    सध्या कोणताही उधार नाही
+                  </td>
+                </tr>
+              ) : (
+                entries.map((row, i) => (
+                  <tr
+                    key={row.id || i}
+                    style={{
+                      background: "#FFEBEE",
+                      borderLeft: "3px solid #F44336"
+                    }}
+                  >
+                    <td style={{ padding: "8px 10px" }}>{row.person_custom_id}</td>
+                    <td style={{ padding: "8px 10px" }}>{row.person_name || "—"}</td>
+                    <td
+                      style={{
+                        padding: "8px 10px",
+                        color: "#C62828",
+                        fontWeight: 600
+                      }}
+                    >
+                      ₹{Number(row.amount || 0).toLocaleString("en-IN")}
+                    </td>
+                    <td style={{ padding: "8px 10px" }}>{fmtDate(row.entry_date)}</td>
+                    <td style={{ padding: "8px 10px", color: "#666", fontSize: 12 }}>
+                      {row.reason || "—"}
+                    </td>
+                    <td style={{ padding: "8px 10px" }}>
+                      <EditDeleteButtons
+                        onEdit={() => {
+                          setForm({
+                            editId: Number(row.id),
+                            person_custom_id: String(row.person_custom_id),
+                            amount: String(row.amount),
+                            entry_date: row.entry_date,
+                            reason: row.reason || ""
+                          });
+                          setIsEditing(true);
+                          setTimeout(() => idRef.current?.focus(), 100);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                        onDelete={async () => {
+                          await api.call("udhaar:delete", row.id);
+                          showToast("✓ उधार नोंद हटवली");
+                          await loadEntries();
+                        }}
+                      />
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
           </table>
         </div>
       </div>

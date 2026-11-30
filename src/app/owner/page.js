@@ -4,6 +4,7 @@ import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip } from "recha
 import { fmtMoney, todayDate } from "@/lib/format";
 import { Toast, useToast } from "@/components/ui";
 import api from "@/lib/api";
+import BusinessAnalytics from "@/components/BusinessAnalytics";
 
 export default function OwnerPage() {
   const { message, show } = useToast();
@@ -47,7 +48,13 @@ export default function OwnerPage() {
   const [backupPath, setBackupPath] = useState("");
   const [lastBackupAt, setLastBackupAt] = useState("");
   const [recentBackups, setRecentBackups] = useState([]);
-  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupInfo, setBackupInfo] = useState({
+    backup_dir: null,
+    last_backup_time: null,
+    last_backup_path: null
+  });
+  const [backupMsg, setBackupMsg] = useState(null);
+  const [backupLoading, setBackupLoading] = useState(false);
   const isDesktop = typeof window !== "undefined" && !!window.electronAPI;
   const [cats, setCats] = useState([]);
   const [catForm, setCatForm] = useState({ id: null, category_name: "", subcategory_name: "", rate_per_bori: "" });
@@ -63,6 +70,12 @@ export default function OwnerPage() {
   const [newPwd, setNewPwd] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
   const [pwdMsg, setPwdMsg] = useState("");
+  const [delPinForm, setDelPinForm] = useState({
+    current: "",
+    newPin: "",
+    confirm: ""
+  });
+  const [delPinMsg, setDelPinMsg] = useState(null);
   const chartData = useMemo(() => summary.rows.slice(0, 10).map((r) => ({ name: `${r.custom_id}`, liters: r.liters })), [summary]);
   const load = async () => {
     setSummary((await api.call("owner:monthly", month)) || { rows: [], khadRevenue: 0 });
@@ -75,12 +88,112 @@ export default function OwnerPage() {
   };
   useEffect(() => { load(); }, [month]);
   useEffect(() => { if (tab === "cats") loadCats(); }, [tab]);
+  const loadBackupInfo = async () => {
+    if (isDesktop) {
+      try {
+        const info = await api.call("backup:getInfo");
+        setBackupInfo(info || { backup_dir: null, last_backup_time: null, last_backup_path: null });
+        if (info?.backup_dir) setBackupPath(info.backup_dir);
+        if (info?.last_backup_time) setLastBackupAt(info.last_backup_time);
+      } catch {
+        /* Electron-only */
+      }
+    } else {
+      setBackupPath((await api.call("settings:get", "backup_path")) || "");
+      setLastBackupAt((await api.call("settings:get", "last_backup_at")) || "");
+    }
+  };
+
   const loadBackups = async () => {
     const rows = await api.call("backup:list");
     setRecentBackups(Array.isArray(rows) ? rows : []);
   };
+
+  const handleSelectFolder = async () => {
+    try {
+      const result = await api.call("backup:selectFolder");
+      console.log("[Backup UI] Folder result:", result);
+
+      if (result?.ok) {
+        setBackupInfo((prev) => ({
+          ...prev,
+          backup_dir: result.path
+        }));
+        setBackupPath(result.path);
+        setBackupMsg({
+          type: "success",
+          text: `✅ फोल्डर निवडला:\n${result.path}`
+        });
+      } else if (!result?.canceled) {
+        setBackupMsg({
+          type: "error",
+          text: `❌ फोल्डर निवडता आला नाही: ${result?.error || "Unknown error"}`
+        });
+      }
+    } catch (e) {
+      setBackupMsg({
+        type: "error",
+        text: `❌ Error: ${e.message}`
+      });
+    }
+  };
+
+  const handleBackupNow = async () => {
+    const dir = backupInfo?.backup_dir || backupPath;
+    if (!dir?.trim()) {
+      setBackupMsg({
+        type: "error",
+        text: "⚠ आधी बॅकअप फोल्डर निवडा"
+      });
+      return;
+    }
+
+    setBackupLoading(true);
+    setBackupMsg(null);
+
+    try {
+      const result = await api.call("backup:now");
+      console.log("[Backup UI] Result:", result);
+
+      if (result?.ok) {
+        setBackupMsg({
+          type: "success",
+          text:
+            `✅ बॅकअप यशस्वी!\n` +
+            `📁 फाईल: ${result.filename}\n` +
+            `📦 आकार: ${result.size_kb} KB\n` +
+            `🕐 वेळ: ${result.time}`
+        });
+
+        if (isDesktop) {
+          const info = await api.call("backup:getInfo");
+          setBackupInfo(info || {});
+          if (info?.last_backup_time) setLastBackupAt(info.last_backup_time);
+        } else if (result.at) {
+          setLastBackupAt(result.at);
+        }
+        loadBackups();
+      } else {
+        setBackupMsg({
+          type: "error",
+          text: `❌ बॅकअप अयशस्वी!\n${result?.error || result?.message || "Unknown error"}`
+        });
+      }
+    } catch (e) {
+      setBackupMsg({
+        type: "error",
+        text: `❌ Error: ${e.message}`
+      });
+    } finally {
+      setBackupLoading(false);
+    }
+  };
+
   useEffect(() => {
-    if (tab === "backup") loadBackups();
+    if (tab === "backup") {
+      loadBackupInfo();
+      loadBackups();
+    }
   }, [tab]);
 
   // HOW TO GET FAST2SMS API KEY:
@@ -439,6 +552,7 @@ export default function OwnerPage() {
       <button className={`h-11 px-4 rounded-lg ${tab === "summary" ? "bg-accentGreen text-white" : "bg-white border border-borderSoft"}`} onClick={() => setTab("summary")}>सारांश</button>
       <button className={`h-11 px-4 rounded-lg ${tab === "backup" ? "bg-accentGreen text-white" : "bg-white border border-borderSoft"}`} onClick={() => setTab("backup")}>बॅकअप</button>
       <button className={`h-11 px-4 rounded-lg ${tab === "cats" ? "bg-accentGreen text-white" : "bg-white border border-borderSoft"}`} onClick={() => setTab("cats")}>खाद्य श्रेणी व्यवस्थापन</button>
+      <button className={`h-11 px-4 rounded-lg ${tab === "analytics" ? "bg-accentGreen text-white" : "bg-white border border-borderSoft"}`} onClick={() => setTab("analytics")}>विश्लेषण</button>
     </div>
 
     {tab === "summary" && <>
@@ -458,22 +572,55 @@ export default function OwnerPage() {
 
     {tab === "backup" && <div className="card space-y-2">
       <h3 className="font-semibold">बॅकअप</h3>
-      <input className="input" placeholder="बॅकअप फोल्डर पाथ" value={backupPath} onChange={(e) => setBackupPath(e.target.value)} />
-      <button className="btn" onClick={async () => { await api.call("settings:set", { key: "backup_path", value: backupPath }); show("सेटिंग जतन केले"); }}>पाथ जतन करा</button>
+      <input
+        className="input"
+        placeholder="बॅकअप फोल्डर पाथ"
+        value={backupPath}
+        onChange={(e) => {
+          setBackupPath(e.target.value);
+          setBackupInfo((prev) => ({ ...prev, backup_dir: e.target.value }));
+        }}
+      />
+      <button
+        className="btn"
+        type="button"
+        onClick={async () => {
+          await api.call("settings:set", { key: "backup_path", value: backupPath });
+          setBackupInfo((prev) => ({ ...prev, backup_dir: backupPath }));
+          show("सेटिंग जतन केले");
+        }}
+      >
+        पाथ जतन करा
+      </button>
       {isDesktop && (
-        <button type="button" className="btn" onClick={async () => {
-          const r = await api.call("backup:chooseFolder");
-          if (r?.ok && r.path) { setBackupPath(r.path); show("फोल्डर निवडला"); }
-        }}>फोल्डर निवडा</button>
+        <button type="button" className="btn" onClick={handleSelectFolder}>
+          📁 फोल्डर निवडा
+        </button>
       )}
-      <button type="button" className="btn" disabled={backupBusy} onClick={async () => {
-        setBackupBusy(true);
-        const r = await api.call("backup:now");
-        setBackupBusy(false);
-        if (r?.ok) { setLastBackupAt(r.at); show(r.message || "बॅकअप पूर्ण"); loadBackups(); }
-        else alert(r?.message || "बॅकअप अयशस्वी");
-      }}>{backupBusy ? "बॅकअप होत आहे..." : "आत्ताच बॅकअप घ्या"}</button>
-      <div className="text-sm">शेवटचा बॅकअप: {lastBackupAt ? new Date(lastBackupAt).toLocaleString("mr-IN") : "—"}</div>
+      <button type="button" className="btn" disabled={backupLoading} onClick={handleBackupNow}>
+        {backupLoading ? "बॅकअप होत आहे..." : "💾 अभी बॅकअप घ्या"}
+      </button>
+      {backupMsg && (
+        <div
+          className="text-sm whitespace-pre-line rounded-lg p-3"
+          style={{
+            background: backupMsg.type === "success" ? "#E8F5E9" : "#FFEBEE",
+            color: backupMsg.type === "success" ? "#1B5E20" : "#B71C1C",
+            border: `1px solid ${backupMsg.type === "success" ? "#C8E6C9" : "#FFCDD2"}`
+          }}
+        >
+          {backupMsg.text}
+        </div>
+      )}
+      <div className="text-sm">
+        शेवटचा बॅकअप:{" "}
+        {(backupInfo?.last_backup_time || lastBackupAt)
+          ? new Date(backupInfo?.last_backup_time || lastBackupAt).toLocaleString("mr-IN")
+          : "—"}
+      </div>
+      {backupInfo?.last_backup_path && (
+        <div className="text-xs text-gray-600 break-all">फाईल: {backupInfo.last_backup_path}</div>
+      )}
       {recentBackups.length > 0 && (
         <ul className="text-xs text-gray-700 max-h-28 overflow-y-auto">
           {recentBackups.map((b) => <li key={b.name}>{b.name}</li>)}
@@ -572,6 +719,183 @@ export default function OwnerPage() {
         </div>
       </div>
 
+      <div style={{
+        background: "white",
+        borderRadius: 12,
+        padding: 20,
+        marginTop: 16,
+        border: "1px solid #FFCDD2"
+      }}>
+        <h4 style={{
+          color: "#C62828",
+          marginBottom: 4,
+          fontSize: 15
+        }}>
+          🗑️ व्यवहार हटवणे PIN बदला
+        </h4>
+        <p style={{
+          fontSize: 12,
+          color: "#888",
+          marginBottom: 14
+        }}>
+          (Dashboard मधील व्यवहार हटवण्यासाठी वापरला जातो)
+        </p>
+
+        <div style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 10
+        }}>
+          <div>
+            <label style={{ fontSize: 12, color: "#555" }}>सध्याचा PIN</label>
+            <input
+              type="password"
+              maxLength={4}
+              value={delPinForm.current}
+              onChange={(e) => setDelPinForm((prev) => ({
+                ...prev,
+                current: e.target.value.replace(/\D/g, "")
+              }))}
+              placeholder="••••"
+              style={{
+                width: "100%",
+                padding: "10px",
+                border: "1px solid #FFCDD2",
+                borderRadius: 8,
+                fontSize: 18,
+                letterSpacing: 8,
+                textAlign: "center",
+                marginTop: 4
+              }}
+            />
+          </div>
+
+          <div>
+            <label style={{ fontSize: 12, color: "#555" }}>नवीन PIN (4 अंक)</label>
+            <input
+              type="password"
+              maxLength={4}
+              value={delPinForm.newPin}
+              onChange={(e) => setDelPinForm((prev) => ({
+                ...prev,
+                newPin: e.target.value.replace(/\D/g, "")
+              }))}
+              placeholder="••••"
+              style={{
+                width: "100%",
+                padding: "10px",
+                border: "1px solid #FFCDD2",
+                borderRadius: 8,
+                fontSize: 18,
+                letterSpacing: 8,
+                textAlign: "center",
+                marginTop: 4
+              }}
+            />
+          </div>
+
+          <div>
+            <label style={{ fontSize: 12, color: "#555" }}>नवीन PIN पुन्हा टाका</label>
+            <input
+              type="password"
+              maxLength={4}
+              value={delPinForm.confirm}
+              onChange={(e) => setDelPinForm((prev) => ({
+                ...prev,
+                confirm: e.target.value.replace(/\D/g, "")
+              }))}
+              placeholder="••••"
+              style={{
+                width: "100%",
+                padding: "10px",
+                border: "1px solid #FFCDD2",
+                borderRadius: 8,
+                fontSize: 18,
+                letterSpacing: 8,
+                textAlign: "center",
+                marginTop: 4
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const stored = await api.call("settings:getDeletionPin");
+              const correct = stored?.value || "2805";
+
+              if (delPinForm.current !== correct) {
+                setDelPinMsg({
+                  type: "error",
+                  text: "सध्याचा PIN चुकीचा आहे"
+                });
+                return;
+              }
+              if (delPinForm.newPin.length !== 4) {
+                setDelPinMsg({
+                  type: "error",
+                  text: "नवीन PIN 4 अंकी असावा"
+                });
+                return;
+              }
+              if (delPinForm.newPin !== delPinForm.confirm) {
+                setDelPinMsg({
+                  type: "error",
+                  text: "नवीन PIN जुळत नाही"
+                });
+                return;
+              }
+
+              await api.call("settings:setDeletionPin", delPinForm.newPin);
+
+              setDelPinMsg({
+                type: "success",
+                text: "✓ Deletion PIN बदलला!"
+              });
+              setDelPinForm({
+                current: "",
+                newPin: "",
+                confirm: ""
+              });
+            }}
+            style={{
+              padding: "12px",
+              background: "#C62828",
+              color: "white",
+              border: "none",
+              borderRadius: 8,
+              cursor: "pointer",
+              fontSize: 14,
+              fontWeight: 500
+            }}
+          >
+            PIN बदला
+          </button>
+
+          {delPinMsg && (
+            <div style={{
+              padding: "10px 14px",
+              background: delPinMsg.type === "success"
+                ? "#E8F5E9"
+                : "#FFEBEE",
+              border: `1px solid ${
+                delPinMsg.type === "success"
+                  ? "#A5D6A7"
+                  : "#FFCDD2"
+              }`,
+              borderRadius: 8,
+              fontSize: 13,
+              color: delPinMsg.type === "success"
+                ? "#1B5E20"
+                : "#C62828",
+              textAlign: "center"
+            }}>
+              {delPinMsg.text}
+            </div>
+          )}
+        </div>
+      </div>
+
       <div style={{ background: "white", borderRadius: 12, padding: 20, marginTop: 16, border: "1px solid #C8E6C9" }}>
         <h4 style={{ color: "#1B5E20", marginBottom: 8 }}>📱📧 संपर्क बदला</h4>
         <div style={{ fontSize: 12, color: "#666", marginBottom: 10 }}>
@@ -652,6 +976,13 @@ export default function OwnerPage() {
         )}
       </div>
     </div>}
+
+    {tab === "analytics" && (
+      <div className="space-y-3">
+        <h3 className="text-xl font-semibold">व्यवसाय विश्लेषण</h3>
+        <BusinessAnalytics />
+      </div>
+    )}
 
     {tab === "cats" && <div className="space-y-3">
       <div className="card flex items-center justify-between">

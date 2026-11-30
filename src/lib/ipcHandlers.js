@@ -35,6 +35,26 @@ async function handleIpc(channel, args = []) {
         return dbApi.addKhadEntry(args[0]);
       case "udhaar:add":
         return dbApi.addUdhaar(args[0]);
+      case "udhaar:list":
+        return dbApi.getAllUdhaarEntries();
+      case "udhaar:update":
+        return dbApi.updateUdhaarEntry(args[0]);
+      case "udhaar:delete":
+        return dbApi.deleteUdhaarEntry(args[0]);
+      case "milk:today":
+        return dbApi.getTodayMilkEntries(args[0] || dbApi.today());
+      case "milk:delete":
+        return dbApi.deleteMilkEntry(args[0]);
+      case "milk:update":
+        return dbApi.updateMilkEntry(args[0]);
+      case "milk:byPerson":
+        return dbApi.getMilkByPerson(Number(args[0]));
+      case "khad:today":
+        return dbApi.getTodayKhadEntries(args[0] || dbApi.today());
+      case "khad:delete":
+        return dbApi.deleteKhadEntry(args[0]);
+      case "khad:update":
+        return dbApi.updateKhadEntry(args[0]);
       case "today:tables":
         return dbApi.getTodayTables();
       case "khad:categories":
@@ -54,6 +74,8 @@ async function handleIpc(channel, args = []) {
         const p = args[0] || {};
         return dbApi.settlementPreview(p.personId, p.fromDate, p.toDate);
       }
+      case "settlement:calculate":
+        return dbApi.calculateSettlement(args[0]);
       case "settlement:save":
         return dbApi.saveSettlement(args[0]);
       case "person:ledger": {
@@ -62,6 +84,10 @@ async function handleIpc(channel, args = []) {
       }
       case "stock:add":
         return dbApi.addStock(args[0]);
+      case "stock:update":
+        return dbApi.updateStockEntry(args[0]);
+      case "stock:delete":
+        return dbApi.deleteStockEntry(args[0]);
       case "stock:get":
         return dbApi.getStock();
       case "stock:list":
@@ -78,6 +104,8 @@ async function handleIpc(channel, args = []) {
         return dbApi.updatePerson(args[0]);
       case "person:deactivate":
         return dbApi.deactivatePerson(args[0]);
+      case "person:getById":
+        return dbApi.getPersonById(args[0]) || null;
       case "settings:get":
         return dbApi.getSetting(args[0]);
       case "settings:set": {
@@ -95,6 +123,17 @@ async function handleIpc(channel, args = []) {
         return dbApi.getPersonBalance(args[0]);
       case "ledger:getAllBalances":
         return dbApi.getAllPersonBalances();
+      case "ledger:deleteEntry":
+        return dbApi.deleteLedgerEntry(args[0]);
+      case "settings:getDeletionPin": {
+        const pin =
+          typeof dbApi.getDeletionPin === "function"
+            ? dbApi.getDeletionPin()
+            : dbApi.getOwnerSetting("deletion_pin")?.value || "2805";
+        return { value: String(pin).trim() };
+      }
+      case "settings:setDeletionPin":
+        return dbApi.setDeletionPin(String(args[0]));
       case "owner:monthly":
         return dbApi.ownerMonthlySummary(args[0]);
       case "receipt:html":
@@ -105,6 +144,12 @@ async function handleIpc(channel, args = []) {
         return dbApi.chartKhadHeatmap();
       case "chart:moneyHeatmap":
         return dbApi.chartMoneyHeatmap();
+      case "chart:udhaarHeatmap":
+        return dbApi.chartUdhaarHeatmap();
+      case "chart:revenueHeatmap":
+        return dbApi.chartRevenueHeatmap();
+      case "analytics:get":
+        return dbApi.getBusinessAnalytics();
       case "auth:getSetup": {
         const auth = dbApi.getOwnerAuth();
         return {
@@ -147,6 +192,24 @@ async function handleIpc(channel, args = []) {
         dbApi.setOwnerSetting("owner_panel_password", String(next));
         return { ok: true };
       }
+      case "backup:getInfo":
+        return {
+          backup_dir:
+            dbApi.getOwnerSetting("backup_path")?.value ||
+            dbApi.getSetting("backup_path") ||
+            null,
+          last_backup_time:
+            dbApi.getOwnerSetting("last_backup_time")?.value ||
+            dbApi.getSetting("last_backup_time") ||
+            null,
+          last_backup_path: dbApi.getSetting("last_backup_path") || null
+        };
+      case "backup:selectFolder":
+        return {
+          ok: false,
+          error:
+            "Electron मध्ये run करा — folder picker फक्त desktop app मध्ये काम करतो"
+        };
       case "backup:now":
         return runBackup(dbApi);
       case "backup:list": {

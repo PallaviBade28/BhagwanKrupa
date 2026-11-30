@@ -6,3 +6,13 @@ out
 .vercel
 data/*.db
 data/backups/
+# SQLite temporary files
+data/*.db-shm
+data/*.db-wal
+
+# Build outputs
+release/
+release_new/
+
+# Accidentally cloned nested repository
+BhagwanKrupa/
